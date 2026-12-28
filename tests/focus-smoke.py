@@ -70,7 +70,11 @@ def exercise(home, bottom_height):
         shaded = [i for i, line in enumerate(colored) if "48;5;239" in line]
         pointers = [i for i, line in enumerate(lines) if "▸" in line]
         expected = [titles[active]] if active in titles else []
-        return name in titles and shaded == [titles[name]] and pointers == expected
+        return (
+            name in titles
+            and shaded == [titles[name], titles[name] + 1]
+            and pointers == expected
+        )
 
     def current():
         return tm("list-clients", "-F", "#{pane_id}")
@@ -309,22 +313,26 @@ def exercise(home, bottom_height):
         )
         print("OK: keyboard focus and 12 same-session / cross-session clicks")
 
-        # Force a four-line viewport over an eight-line list. Active panes differ,
+        # Force a four-line viewport over an eleven-line list. Active panes differ,
         # but neither a resize nor a focus change may scroll a synced window.
         panes = [sidebar(work) for work in ("%0", "%1", "%2")]
         for pane in panes:
             tm("resize-window", "-t", pane, "-y", "8")
 
         def all_at(name):
+            # Three wheel lines put the spacer before beta at the top.
+            header = 4 if name == "beta" else 3
             return all(
-                tm("capture-pane", "-pt", pane).splitlines()[3].strip(" │") == name
+                tm("capture-pane", "-pt", pane).splitlines()[header].strip(" │") == name
                 for pane in panes
             )
 
         wait_for(lambda: all_at("alpha"))
         tm("select-pane", "-t", panes[0])
-        os.write(master, b"\033[A")  # Wrap to the last agent, revealing only its title.
+        os.write(master, b"\033[A")  # Wrap and reveal both rows of the last thread.
         wait_for(lambda: selected("%0", "gamma"))
+        wait_for(lambda: tm("show", "-gqv", "@sidebar_scroll") == "7")
+        os.write(master, b"\033[<64;5;4M")
         wait_for(lambda: tm("show", "-gqv", "@sidebar_scroll") == "4")
         os.write(master, b"\033[<64;5;4M")
         wait_for(lambda: tm("show", "-gqv", "@sidebar_scroll") == "1" and cursor("%0"))

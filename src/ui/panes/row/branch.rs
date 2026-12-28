@@ -61,13 +61,23 @@ pub(super) fn branch_ports_row(
     sidebar_spawned: bool,
     ctx: &RowCtx,
 ) -> Option<Line<'static>> {
-    let branch = crate::ui::text::branch_label(git_info);
-    let port_text = port_display_text(ports);
-
-    if branch.is_empty() && port_text.is_none() {
+    if git_info.branch.as_deref().is_none_or(str::is_empty) && ports.is_none_or(<[u16]>::is_empty) {
         return None;
     }
+    Some(detail_row(git_info, ports, sidebar_spawned, ctx, None))
+}
 
+/// Share one metadata row between the branch, activity preview and trailing controls.
+/// Padding completes the selected block even if there is no metadata at all.
+pub(super) fn detail_row(
+    git_info: &crate::group::PaneGitInfo,
+    ports: Option<&[u16]>,
+    sidebar_spawned: bool,
+    ctx: &RowCtx,
+    summary: Option<Span<'static>>,
+) -> Line<'static> {
+    let branch = crate::ui::text::branch_label(git_info);
+    let port_text = port_display_text(ports);
     let theme = ctx.theme;
     let left_prefix = BRANCH_ROW_LEFT_PREFIX;
     let right_prefix = BRANCH_ROW_PORT_PREFIX;
@@ -81,7 +91,11 @@ pub(super) fn branch_ports_row(
     let mut right_spans: Vec<Span<'static>> = Vec::new();
     let mut right_width: usize = 0;
     if let Some(text) = port_text.as_ref() {
-        let display = format!("{}{}", right_prefix, text);
+        let reserved = if emit_remove_marker { 2 } else { 0 };
+        let display = truncate_to_width(
+            &format!("{right_prefix}{text}"),
+            ctx.inner_width.saturating_sub(reserved),
+        );
         let width = display_width(&display);
         right_spans.push(Span::styled(
             display,
@@ -108,22 +122,32 @@ pub(super) fn branch_ports_row(
         right_width += 1;
     }
 
-    let (left_spans, left_width) = if branch.is_empty() {
-        (vec![], 0)
-    } else {
-        let left_room = ctx.inner_width.saturating_sub(right_width);
-        let max_branch_width = left_room.saturating_sub(display_width(left_prefix));
-        let truncated = truncate_to_width(&branch, max_branch_width);
-        let text = format!("{}{}", left_prefix, truncated);
-        let width = display_width(&text);
-        (
-            vec![Span::styled(
-                text,
-                ctx.apply_bg(Style::default().fg(theme.branch)),
-            )],
-            width,
-        )
-    };
-
-    Some(ctx.row_line_split(left_spans, left_width, right_spans, right_width))
+    let room = ctx.inner_width.saturating_sub(right_width);
+    let mut left = Vec::new();
+    let mut used = 0;
+    if !branch.is_empty() && room > left_prefix.len() {
+        // Leave room for an actionable preview even on a long branch name.
+        let available = room - left_prefix.len();
+        let budget = if summary.is_some() && available >= 12 {
+            available / 2
+        } else {
+            available
+        };
+        let text = format!("{left_prefix}{}", truncate_to_width(&branch, budget));
+        used = display_width(&text);
+        left.push(Span::styled(
+            text,
+            ctx.apply_bg(Style::default().fg(theme.branch)),
+        ));
+    }
+    if let Some(summary) = summary {
+        let prefix = if left.is_empty() { left_prefix } else { " · " };
+        let budget = room.saturating_sub(used + display_width(prefix));
+        let preview = super::body::preview_text(&summary.content, budget);
+        if !preview.is_empty() {
+            used += display_width(prefix) + display_width(&preview);
+            left.push(Span::styled(format!("{prefix}{preview}"), summary.style));
+        }
+    }
+    ctx.row_line_split(left, used, right_spans, right_width)
 }

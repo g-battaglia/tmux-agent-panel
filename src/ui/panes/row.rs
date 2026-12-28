@@ -21,20 +21,49 @@ use status::status_row;
 
 pub(super) use branch::sidebar_remove_marker_col;
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_pane_lines_with_ports(
+/// Render the framed list as adjacent title/detail pairs. Even an empty detail
+/// line belongs to its thread for highlighting, hit testing and scrolling.
+pub(super) fn render_thread(
+    state: &crate::state::AppState,
     pane: &crate::tmux::PaneInfo,
     git_info: &crate::group::PaneGitInfo,
-    ports: Option<&[u16]>,
-    task_progress: Option<&crate::activity::TaskProgress>,
     selected: bool,
     active: bool,
     width: usize,
-    icons: &StatusIcons,
-    theme: &ColorTheme,
-    spinner_frame: usize,
-    now: u64,
 ) -> Vec<Line<'static>> {
+    let runtime = state.pane_state(&pane.pane_id);
+    let ports = runtime.map(|s| s.ports.as_slice());
+    let progress = runtime.and_then(|s| s.task_progress.as_ref());
+    if !state.agents_frame {
+        return render_pane_lines_with_ports(
+            pane,
+            git_info,
+            ports,
+            progress,
+            selected,
+            active,
+            width,
+            &state.icons,
+            &state.theme,
+            state.spinner_frame,
+            state.now,
+        );
+    }
+    let (title, details) = row_contexts(selected, active, width, &state.theme);
+    let summary = body::activity_summary(pane, progress, &details);
+    vec![
+        status_row(pane, &title, &state.icons, state.spinner_frame, state.now),
+        branch::detail_row(git_info, ports, pane.sidebar_spawned, &details, summary),
+    ]
+}
+
+/// The pointer appears only on the title; the background spans the entire entry.
+fn row_contexts(
+    selected: bool,
+    active: bool,
+    width: usize,
+    theme: &ColorTheme,
+) -> (RowCtx<'_>, RowCtx<'_>) {
     let bg = selected.then_some(theme.selection_bg);
     let apply_bg = |style: Style| match bg {
         Some(c) => style.bg(c),
@@ -58,6 +87,25 @@ pub(super) fn render_pane_lines_with_ports(
         },
         ..metadata_ctx
     };
+    (title_ctx, metadata_ctx)
+}
+
+/// Preserve expanded activity details for the legacy unframed layout.
+#[allow(clippy::too_many_arguments)]
+fn render_pane_lines_with_ports(
+    pane: &crate::tmux::PaneInfo,
+    git_info: &crate::group::PaneGitInfo,
+    ports: Option<&[u16]>,
+    task_progress: Option<&crate::activity::TaskProgress>,
+    selected: bool,
+    active: bool,
+    width: usize,
+    icons: &StatusIcons,
+    theme: &ColorTheme,
+    spinner_frame: usize,
+    now: u64,
+) -> Vec<Line<'static>> {
+    let (title_ctx, metadata_ctx) = row_contexts(selected, active, width, theme);
     let ctx = &metadata_ctx;
     let mut out: Vec<Line<'static>> = Vec::with_capacity(8);
     out.push(status_row(pane, &title_ctx, icons, spinner_frame, now));

@@ -142,7 +142,7 @@ fn plain_preview(text: &str) -> String {
 }
 
 /// Fit one preview in terminal cells, breaking only an oversized first word.
-fn preview_text(text: &str, width: usize) -> String {
+pub(super) fn preview_text(text: &str, width: usize) -> String {
     let plain = plain_preview(text);
     if display_width(&plain) <= width {
         return plain;
@@ -162,6 +162,41 @@ fn preview_text(text: &str, width: usize) -> String {
         return truncate_to_width(&plain, width);
     }
     format!("{}…", &plain[..end])
+}
+
+/// Pick the most useful detail for the fixed-height list, prioritizing blocked work.
+pub(super) fn activity_summary(
+    pane: &crate::tmux::PaneInfo,
+    progress: Option<&crate::activity::TaskProgress>,
+    ctx: &RowCtx,
+) -> Option<Span<'static>> {
+    let theme = ctx.theme;
+    let (text, color) = if !pane.wait_reason.is_empty() {
+        let color = if pane.status == PaneStatus::Error {
+            theme.status_error
+        } else {
+            theme.wait_reason
+        };
+        (wait_reason_label(&pane.wait_reason), color)
+    } else if let Some(cmd) = &pane.bg_shell_cmd {
+        (format!("$ {cmd}"), theme.status_running)
+    } else if let Some(tasks) = progress.filter(|tasks| !tasks.is_empty()) {
+        (
+            format!("{}/{} tasks", tasks.completed_count(), tasks.total()),
+            theme.task_progress,
+        )
+    } else if !pane.prompt.trim().is_empty() {
+        let color = if ctx.active || ctx.bg.is_some() {
+            theme.text_active
+        } else {
+            theme.text_inactive
+        };
+        let prefix = if pane.prompt_is_response { "↳ " } else { "" };
+        (format!("{prefix}{}", pane.prompt), color)
+    } else {
+        (pane.subagents.first()?.clone(), theme.subagent)
+    };
+    Some(Span::styled(text, ctx.apply_bg(Style::default().fg(color))))
 }
 
 /// Keep prompts and replies to one line so a long reply cannot move later agents.
