@@ -1,0 +1,23 @@
+[package]
+name = "tmux-agent-sidebar"
+version = "0.14.0"
+publish = false
+edition = "2024"
+license = "MIT"
+description = "A tmux sidebar that monitors AI coding agents across all windows and sessions in real-time"
+repository = "https://github.com/g-battaglia/tmux-agent-panel"
+
+[dependencies]
+ratatui = "=0.30.2"
+crossterm = "=0.29.0"
+unicode-width = "=0.2.3"
+libc = "=0.2.192"
+indexmap = "=2.14.2"
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+insta = "=1.48.0"
+
+[profile.release]
+strip = true
+lto = true
