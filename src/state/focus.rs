@@ -239,6 +239,9 @@ impl AppState {
             .get(self.global.selected_pane_row)
             .map(|target| target.pane_id.clone())
         {
+            if self.global.sync_enabled {
+                tmux::prepare_scroll(&target_pane_id, self.scrolls.shared_offset);
+            }
             if !tmux::select_pane(&target_pane_id) {
                 return;
             }

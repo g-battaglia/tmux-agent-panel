@@ -363,12 +363,24 @@ def exercise(home, bottom_height):
         for pane in panes:
             tm("resize-window", "-t", pane, "-y", "8")
 
-        def all_at(name):
+        def at(pane, name):
             # Three wheel lines put the spacer before beta at the top.
             header = 4 if name == "beta" else 3
-            return all(
+            return (
                 tm("capture-pane", "-pt", pane).splitlines()[header].strip(" │") == name
-                for pane in panes
+            )
+
+        def all_at(name):
+            return all(at(pane, name) for pane in panes)
+
+        def record_arrival(pane):
+            # Waiting for hidden panes to refresh before clicking hides a jump
+            # to the old offset. Capture the destination at the switch itself.
+            tm(
+                "set-hook",
+                "-g",
+                "client-session-changed",
+                f"capture-pane -t {pane} -b arrival",
             )
 
         wait_for(lambda: all_at("alpha"))
@@ -382,17 +394,20 @@ def exercise(home, bottom_height):
         wait_for(lambda: tm("show", "-gqv", "@sidebar_scroll") == "1" and cursor("%0"))
         os.write(master, b"\033[<64;5;4M")
         wait_for(lambda: all_at("alpha"))
+        record_arrival(panes[1])
         drain_client()
         os.write(master, b"\033[<65;5;4M")  # Wheel down three lines.
-        wait_for(lambda: all_at("beta"))
+        wait_for(lambda: at(panes[0], "beta"))
         assert tm("show", "-gv", "@sidebar_scroll") == "3"
         # The work pane (alpha) is now offscreen. Start at the visible beta
         # rather than moving the viewport back to alpha or a cached index.
         os.write(master, b"\033[B")
         wait_for(lambda: selected("%0", "beta"))
-        assert all_at("beta")
         click("beta")
         wait_for(lambda: current() == "%1")
+        arrival = tm("show-buffer", "-b", "arrival").splitlines()
+        assert arrival[4].strip(" │") == "beta", f"Stale viewport on click: {arrival}"
+        wait_for(lambda: all_at("beta"))
         wait_for(lambda: not cursor("%0"))
         # The destination can have a keyboard cursor outside the viewport.
         # Merely focusing its sidebar must not bring that cursor back into view.
@@ -404,12 +419,21 @@ def exercise(home, bottom_height):
         wait_for(lambda: current() == "%1")
         time.sleep(1.2)
         assert all_at("beta"), "Focus or refresh moved the shared viewport"
-        os.write(master, b"\033[<64;5;4M")
+        # Reverse direction with the wheel and click in a single input burst.
+        # The click targets alpha's title at its new position, not beta's header.
+        record_arrival(panes[0])
+        drain_client()
+        os.write(master, b"\033[<64;5;4M\033[<0;5;5M\033[<0;5;5m")
+        wait_for(lambda: current() == "%0")
+        arrival = tm("show-buffer", "-b", "arrival").splitlines()
+        assert arrival[3].strip(" │") == "alpha", f"Stale viewport on return: {arrival}"
         wait_for(lambda: all_at("alpha"))
-        print("OK: shared wheel offset survives clicks, focus changes and refreshes")
+        print(
+            "OK: first frame matches shared scroll in both directions, including batched clicks"
+        )
 
         # Exercise both rows, including empty states and right-aligned digits.
-        header, top, bottom = tm("capture-pane", "-pt", panes[1]).splitlines()[:3]
+        header, top, bottom = tm("capture-pane", "-pt", panes[0]).splitlines()[:3]
         assert header.startswith("╭ Agents ") and header.endswith(" All repos ▾ ╮")
         for x, y, value in [
             (top.index("Run"), 2, "running"),

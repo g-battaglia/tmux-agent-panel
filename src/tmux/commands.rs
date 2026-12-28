@@ -94,6 +94,66 @@ pub fn kill_window(window_id: &str) -> Result<(), String> {
     run_tmux_capture(&["kill-window", "-t", window_id]).map(|_| ())
 }
 
+/// The last shared scroll position actually drawn in a sidebar's cached frame.
+const PAINTED_SCROLL: &str = "@sidebar_painted_scroll";
+
+/// Acknowledge a scroll only after the terminal flush, never at the start of a poll.
+pub(crate) fn acknowledge_scroll(pane: &str, offset: usize) -> bool {
+    run_tmux(&["set", "-pt", pane, PAINTED_SCROLL, &offset.to_string()]).is_some()
+}
+
+/// Find a single live sidebar in the destination window. Never trust a saved
+/// PID alone: a pane can be respawned with a different process.
+fn destination_sidebar(target: &str) -> Option<(String, libc::pid_t, usize)> {
+    let output = run_tmux(&[
+        "list-panes",
+        "-t",
+        target,
+        "-f",
+        concat!(
+            "#{&&:#{==:#{pane_dead},0},#{&&:#{==:#{@pane_role},sidebar},",
+            "#{&&:#{==:#{pane_pid},#{@sidebar_pid}},#{m:tmux-agent-side*,#{pane_current_command}}}}}"
+        ),
+        "-F",
+        "#{pane_id} #{pane_pid} #{@sidebar_painted_scroll}",
+    ])?;
+    let mut fields = output.split_whitespace();
+    let pane = fields.next()?;
+    let pid = fields.next()?.parse().ok()?;
+    let painted = fields.next()?.parse().ok()?;
+    fields
+        .next()
+        .is_none()
+        .then(|| (pane.to_owned(), pid, painted))
+}
+
+/// tmux displays a hidden window's cached cells immediately on switch. Wake only
+/// a stale destination and allow up to 240 ms for a scan already in progress.
+/// A missing, old or unresponsive sidebar must never prevent navigation.
+pub(crate) fn prepare_scroll(target: &str, offset: usize) {
+    use std::time::{Duration, Instant};
+
+    let Some((sidebar, pid, painted)) = destination_sidebar(target) else {
+        return;
+    };
+    if painted == offset || pid <= 1 || pid as u32 == std::process::id() {
+        return;
+    }
+    // SAFETY: target only the positive foreground PID tmux reports for the
+    // registered sidebar, using the same refresh signal as the focus hook.
+    if unsafe { libc::kill(pid, libc::SIGUSR1) } != 0 {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_millis(240);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(6));
+        let value = super::get_pane_option_value(&sidebar, PAINTED_SCROLL);
+        if value.is_empty() || value.parse() == Ok(offset) {
+            break;
+        }
+    }
+}
+
 /// Jump directly to the requested pane, including across sessions.
 ///
 /// Prepare the target pane first so the existing `after-select-pane` hook

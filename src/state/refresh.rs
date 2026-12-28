@@ -164,7 +164,35 @@ impl AppState {
         };
         self.global.sync_filters(Some(view.filters));
         self.bottom_tab = super::BottomTab::from_option(&view.bottom_tab);
+        self.scrolls.shared_offset = view.offset;
         self.scrolls.panes.offset = view.offset;
+    }
+
+    /// Repaint cached rows on a focus or scroll signal without waiting for Git.
+    /// A different local work pane needs a full refresh for Activity and Git.
+    /// This fast path never postpones the periodic agent scan.
+    pub(crate) fn refresh_shared_focus(&mut self) -> bool {
+        if !self.global.sync_enabled {
+            return false;
+        }
+        let Some(context) = tmux::sidebar_context(&self.tmux_pane) else {
+            return false;
+        };
+        let Some(view) = context.shared else {
+            return false;
+        };
+        let Some((work, _)) = tmux::find_active_pane(&self.tmux_pane) else {
+            return false;
+        };
+        if self.focus_state.focused_pane_id.as_ref() != Some(&work) {
+            return false;
+        }
+        self.focus_state.window_visible = context.visible;
+        self.focus_state
+            .set_sidebar_focused(context.visible && context.pane.0);
+        self.apply_shared_view(Some(view));
+        self.rebuild_row_targets();
+        true
     }
 
     /// Fast refresh: tmux state + activity log (called every 1s).

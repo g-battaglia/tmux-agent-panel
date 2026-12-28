@@ -1,4 +1,4 @@
-//! Main application orchestration: prime the [`AppState`](crate::state::AppState), spawn background
+//! Main application orchestration: prime the [`AppState`], spawn background
 //! workers, and run the crossterm event loop. Split out from `src/main.rs` so
 //! the binary entry point only handles CLI arg parsing, signal wiring, and
 //! TUI session setup.
@@ -7,16 +7,28 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crossterm::event::{self};
+use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::CrosstermBackend};
 
 use crate::SPINNER_PULSE;
+use crate::state::AppState;
 use crate::tmux;
 
 mod input;
 mod render;
 mod setup;
 mod workers;
+
+/// Publish user input only, never a local resize clamp or a background refresh.
+fn share_scroll(state: &mut AppState, previous: usize) {
+    let offset = state.scrolls.panes.offset;
+    if state.global.sync_enabled
+        && offset != previous
+        && tmux::run_tmux(&["set", "-g", tmux::SIDEBAR_SCROLL, &offset.to_string()]).is_some()
+    {
+        state.scrolls.shared_offset = offset;
+    }
+}
 
 /// Run the TUI event loop. Returns when the loop exits (currently only on
 /// fatal I/O error, since the loop is `loop { ... }`).
@@ -45,10 +57,18 @@ pub fn run(
     let refresh_interval = Duration::from_secs(1);
     let spinner_interval = Duration::from_millis(200);
     let mut needs_redraw = true;
+    let mut painted = None;
 
     loop {
         if needs_redraw {
             render::render_frame(terminal, &mut state)?;
+            let offset = state.scrolls.shared_offset;
+            if state.global.sync_enabled
+                && painted != Some(offset)
+                && tmux::acknowledge_scroll(&state.tmux_pane, offset)
+            {
+                painted = Some(offset);
+            }
             needs_redraw = false;
         }
 
@@ -62,9 +82,21 @@ pub fn run(
                 .min(Duration::from_millis(16))
         };
         if event::poll(timeout)? {
-            let previous_offset = state.scrolls.panes.offset;
+            let mut previous_offset = state.scrolls.panes.offset;
             loop {
                 let ev = event::read()?;
+                // A click or Enter can arrive in the same batch as a wheel or
+                // arrow. Make the final position available before switching.
+                if !matches!(
+                    ev,
+                    Event::Mouse(MouseEvent {
+                        kind: MouseEventKind::ScrollUp | MouseEventKind::ScrollDown,
+                        ..
+                    })
+                ) {
+                    share_scroll(&mut state, previous_offset);
+                    previous_offset = state.scrolls.panes.offset;
+                }
                 if input::handle_event(ev, &mut state, &git_tab_active, terminal) {
                     needs_redraw = true;
                 }
@@ -72,12 +104,7 @@ pub fn run(
                     break;
                 }
             }
-            // Coalesce wheel events. Never publish a local resize clamp or the
-            // position of a background window in response to a refresh.
-            let offset = state.scrolls.panes.offset;
-            if state.global.sync_enabled && offset != previous_offset {
-                let _ = tmux::run_tmux(&["set", "-g", tmux::SIDEBAR_SCROLL, &offset.to_string()]);
-            }
+            share_scroll(&mut state, previous_offset);
         }
 
         if last_spinner.elapsed() >= spinner_interval {
@@ -96,6 +123,11 @@ pub fn run(
         }
 
         let sigusr1 = needs_refresh.swap(false, Ordering::Relaxed);
+        if sigusr1 && state.refresh_shared_focus() {
+            git_tab_active.store(state.git_poll_enabled(), Ordering::Relaxed);
+            needs_redraw = true;
+            continue;
+        }
         if sigusr1 || last_refresh.elapsed() >= refresh_interval {
             let previous_focused_pane_id = state.focus_state.focused_pane_id.clone();
             let is_window_active = state.refresh();
