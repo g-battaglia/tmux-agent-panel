@@ -1,6 +1,6 @@
 [package]
 name = "tmux-agent-sidebar"
-version = "0.14.1"
+version = "0.14.2"
 publish = false
 edition = "2024"
 license = "MIT"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise hook-free discovery on a private server, without an account or API call.
+# Exercise terminal status hints on a private server, without an account or API call.
 # Usage: bash tests/codex-smoke.sh [absolute-binary-path]
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -62,3 +62,24 @@ t respawn-pane -kt %0 'printf "\033]2;Approval | project\007"; exec sleep 60'
 wait_for_row '≡ All   0'
 [[ $(cli list --json) == '[]' ]]
 echo 'OK: Codex TUI, inline mode, titles, idle/running/waiting, no persistent metadata, exit'
+
+# A Claude Stop hook may mark a still-active turn idle. Keep a second Claude
+# pane idle even though it has a completion glyph and a stale interrupt hint.
+cp codex claude
+other=$(t new-window -dP -F '#{pane_id}' 'printf "\033[?1049h  esc to interrupt\033[24;1H✻ Worked for 10s · done"; exec "$HOME/claude"')
+t respawn-pane -kt %0 'printf "\033[?1049h\033[24;1H✳ Working… (1m 2s)\033[30;1H  ⏵⏵ accept edits · esc to interrupt"; exec "$HOME/claude"'
+for pane in %0 "$other"; do
+    t set -pt "$pane" @pane_agent claude
+    t set -pt "$pane" @pane_status idle
+done
+wait_for_row '● claude'
+wait_for_row '○ claude'
+[[ $(cli list) == *$'%0\tclaude\trunning\t'* ]]
+[[ $(t show -pqt %0 -v @pane_status) == idle ]]
+t set -pt %0 @pane_status waiting
+wait_for_row '◐ claude'
+t set -pt %0 @pane_status idle
+t respawn-pane -kt %0 'printf "\033[?1049h\033[24;1H✻ Worked for 1m 2s · done\033[30;1H  ⏵⏵ accept edits"; exec "$HOME/claude"'
+wait_for_row '○ Idle  2'
+[[ $(cli list) == *$'%0\tclaude\tidle\t'* ]]
+echo 'OK: Claude live interrupt footer overrides stale idle only for its own turn'

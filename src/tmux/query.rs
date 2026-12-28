@@ -59,7 +59,7 @@ pub(super) mod pane_line_field {
     pub const SESSION_ID: usize = 19; // absolute 25 (@pane_session_id)
     pub const SIDEBAR_SPAWNED: usize = 20; // absolute 26 (@agent-sidebar-spawned)
     pub const BG_CMD: usize = 21; // absolute 27 (@pane_bg_cmd)
-    /// Optional status hint for unregistered interactive agents.
+    /// Live terminal hint for discovery or a stale Claude idle hook.
     pub const DISCOVERY_STATUS: usize = 22;
     /// Minimum number of fields the pane-line suffix must contain.
     /// Equals `session_line_field::MIN_FIELDS - PANE_LINE_OFFSET`.
@@ -104,7 +104,13 @@ fn pane_format() -> String {
         // utilities and app-server daemons are not interactive agent panes.
         // Inline mode (--no-alt-screen) also has the composer or interrupt hint.
         concat!(
-            "#{?#{@pane_agent},,",
+            "#{?#{@pane_agent},",
+            // Claude can keep working after a Stop hook. C/r is a one-based
+            // screen row (zero on miss). Only trust the live footer, not a
+            // quoted instruction in the transcript or a completed turn glyph.
+            "#{?#{==:#{@pane_agent},claude},",
+            "#{?#{&&:#{alternate_on},#{>=:#{pane_height},3}},",
+            "#{?#{>:#{C/r:(^ *|· )esc to interrupt( *$| · )},#{e|-:#{pane_height},3}},running,},},},",
             "#{?#{==:#{pane_current_command},codex},",
             "#{?#{||:#{alternate_on},#{C/r:^› |esc to interrupt}},",
             "#{?#{C/r:Would you like to (run|make|allow)},waiting,",
@@ -421,9 +427,22 @@ fn parse_pane_fields_with_processes(
         Some(parts[pane_line_field::SESSION_ID].to_string())
     };
 
+    // A read-only correction for this snapshot. Never replace permission
+    // prompts, errors or background state, or write a synthetic start time.
+    let mut status = PaneStatus::from_label(&parts[pane_line_field::PANE_STATUS]);
+    if agent == AgentType::Claude
+        && status == PaneStatus::Idle
+        && matches!(current_command, "claude" | "node" | "bun")
+        && parts
+            .get(pane_line_field::DISCOVERY_STATUS)
+            .is_some_and(|s| s == "running")
+    {
+        status = PaneStatus::Running;
+    }
+
     Some(PaneInfo {
         pane_active: parts[pane_line_field::PANE_ACTIVE] == "1",
-        status: PaneStatus::from_label(&parts[pane_line_field::PANE_STATUS]),
+        status,
         attention: !parts[pane_line_field::PANE_ATTENTION].is_empty(),
         agent,
         path,
@@ -968,6 +987,27 @@ mod tests {
         assert_eq!(hooked.status, PaneStatus::Running);
         assert_eq!(hooked.prompt, "fix the bug");
         assert_eq!(hooked.path, "/custom/cwd");
+    }
+
+    /// Only a live Claude foreground turn may override a recorded idle state.
+    #[test]
+    fn claude_footer_preserves_hook_priority_and_pane_identity() {
+        let mut fields = full_fields();
+        fields.push("running");
+        for (command, hook, expected) in [
+            ("claude", "idle", PaneStatus::Running),
+            ("node", "idle", PaneStatus::Running),
+            ("fish", "idle", PaneStatus::Idle),
+            ("claude", "waiting", PaneStatus::Waiting),
+            ("claude", "error", PaneStatus::Error),
+            ("claude", "background", PaneStatus::Background),
+        ] {
+            fields[pane_line_field::PANE_CURRENT_COMMAND] = command;
+            fields[pane_line_field::PANE_STATUS] = hook;
+            let pane = parse_pane_line(&make_pane_line(&fields)).unwrap();
+            assert_eq!(pane.status, expected);
+            assert_eq!(pane.prompt, "fix the bug");
+        }
     }
 
     #[test]
