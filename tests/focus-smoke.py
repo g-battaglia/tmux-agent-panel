@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Click agents through a real tmux client on a private socket (after cargo build --release)."""
 
+import json
 import os
 from pathlib import Path
 import pty
@@ -45,6 +46,19 @@ def exercise(home, bottom_height):
         return subprocess.check_output(
             cmd + list(args), cwd=home, env=env, text=True
         ).strip()
+
+    def cli(*args, code=0):
+        """Point CLI children at this private socket, never the default server."""
+        result = subprocess.run(
+            [BINARY, *args],
+            env=dict(env, TMUX=f"{home}/test.sock,0,0"),
+            cwd=home,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        assert result.returncode == code, (args, result.stderr)
+        return result.stdout.rstrip("\n")
 
     def sidebar(work):
         return tm(
@@ -130,6 +144,25 @@ def exercise(home, bottom_height):
                 "@pane_status",
                 "running",
             )
+        if bottom_height:
+            # Inspect before the poller starts: stale metadata belongs to the
+            # panel, not the CLI. A hidden running agent must still be listed.
+            stale = tm("new-window", "-dt", "one", "-P", "-F", "#{pane_id}")
+            tm("set", "-pt", stale, "@pane_agent", "codex")
+            tm("set", "-pt", "%0", "@pane_prompt", "private prompt")
+            assert cli("filter") == "all"
+            cli("filter", "idle")
+            cli("filter", "bad", code=2)
+            assert cli("filter") == "idle" and "filter=idle" in cli("status")
+            data = cli("list", "--json")
+            assert "private prompt" not in data
+            assert {p["pane_id"] for p in json.loads(data)} == {"%0", "%1", "%2"}
+            assert tm("show", "-pqv", "-t", stale, "@pane_agent") == "codex"
+            cli("read", stale, code=1)
+            cli("focus", "%0", code=1)  # No attached client yet.
+            tm("kill-window", "-t", stale)
+            tm("set", "-put", "%0", "@pane_prompt")
+            cli("filter", "all")
         tm("set", "-s", "focus-events", "on")
         tm("set", "-s", "escape-time", "0")
         tm("set", "-s", "extended-keys", "on")
@@ -162,6 +195,16 @@ def exercise(home, bottom_height):
                     sidebar(work)
                     and "gamma" in tm("capture-pane", "-pt", sidebar(work))
                 )
+            )
+        if bottom_height:
+            assert cli("read", "%0") == tm("capture-pane", "-pt", "%0")
+            cli("focus", sidebar("%0"), code=1)
+            cli("focus", "%2")
+            wait_for(lambda: current() == "%2")
+            cli("focus", "%0")
+            wait_for(lambda: current() == "%0")
+            print(
+                "OK: CLI filters, unfiltered inventory, read-only discovery and focus"
             )
         # Simulate a sidebar left focused in both a detached session and its inactive window.
         for work in ("%1", "%2"):

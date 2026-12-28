@@ -1,5 +1,6 @@
 mod hook;
 mod label;
+mod panel;
 mod setup;
 mod spawn;
 pub(crate) mod toggle;
@@ -26,7 +27,7 @@ pub fn run(args: &[String]) -> Option<i32> {
             println!("{}", crate::VERSION);
             0
         }
-        _ => return None,
+        _ => panel::run(cmd, rest),
     };
     Some(code)
 }
@@ -118,8 +119,19 @@ mod tests {
     }
 
     #[test]
-    fn run_returns_none_for_unknown_command() {
-        assert_eq!(run(&["unknown-cmd".into()]), None);
+    fn typos_never_launch_the_tui_or_reset_filters() {
+        for args in [
+            vec!["unknown-cmd"],
+            vec!["filter", "typo"],
+            vec!["list", "--bad"],
+            vec!["focus"],
+            vec!["read", "%1", "%2"],
+        ] {
+            assert_eq!(
+                run(&args.into_iter().map(String::from).collect::<Vec<_>>()),
+                Some(2)
+            );
+        }
     }
 
     #[test]

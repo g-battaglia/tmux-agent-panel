@@ -10,6 +10,7 @@ export HOME="$sandbox" SHELL=/bin/sh LANG=en_US.UTF-8
 unset TMUX TMUX_PANE
 cd "$sandbox"
 t() { tmux -S "$sandbox/test.sock" -f /dev/null "$@"; }
+cli() { TMUX="$sandbox/test.sock,0,0" "$binary" "$@"; }
 cleanup() {
     t kill-server 2>/dev/null || true
     rm -rf -- "$sandbox"
@@ -51,9 +52,13 @@ t select-pane -t %0 -T 'Renamed | project'
 wait_for_row '○ codex · Renamed'
 t respawn-pane -kt %0 'printf "\033]2;Inline | project\007Working (esc to interrupt)"; exec "$HOME/codex" 60'
 wait_for_row '● codex · Inline'
+# Discovery must agree with the panel without exposing terminal text in the inventory.
+[[ $(cli list) == $'%0\tcodex\trunning\tsmoke\t@0\t'* ]]
+[[ $(cli read %0) == 'Working (esc to interrupt)' ]]
 t respawn-pane -kt %0 'printf "\033[?1049h\033]2;Approval | project\007Would you like to run the following command?"; exec "$HOME/codex" 60'
 wait_for_row '◐ codex · Approval'
 [[ -z $(t show -pqt %0 -v @pane_agent) && -z $(t show -pqt %0 -v @pane_status) ]]
 t respawn-pane -kt %0 'printf "\033]2;Approval | project\007"; exec sleep 60'
 wait_for_row '≡ All   0'
+[[ $(cli list --json) == '[]' ]]
 echo 'OK: Codex TUI, inline mode, titles, idle/running/waiting, no persistent metadata, exit'

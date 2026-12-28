@@ -140,6 +140,16 @@ pub fn query_sessions() -> Vec<SessionInfo> {
 /// Never run destructive stale-agent cleanup against an unavailable process list.
 pub(crate) fn query_sessions_with_process_snapshot()
 -> Option<(Vec<SessionInfo>, Option<ProcessSnapshot>)> {
+    scan_sessions(clear_agent_pane_state)
+}
+
+/// Inspect agents without clearing stale hook metadata or deleting activity logs.
+pub(crate) fn inspect_sessions() -> Option<Vec<SessionInfo>> {
+    scan_sessions(|_| {}).map(|(sessions, _)| sessions)
+}
+
+/// Share discovery and deduplication; only the panel poller owns stale pane cleanup.
+fn scan_sessions(on_stale: fn(&str)) -> Option<(Vec<SessionInfo>, Option<ProcessSnapshot>)> {
     let pane_format = pane_format();
     let all_panes_output = run_tmux(&["list-panes", "-a", "-F", &pane_format])?;
     let process_snapshot = if pane_output_needs_process_snapshot(&all_panes_output) {
@@ -148,7 +158,7 @@ pub(crate) fn query_sessions_with_process_snapshot()
         None
     };
     let (mut sessions_map, codex_pids) =
-        build_session_hierarchy(&all_panes_output, process_snapshot.as_ref());
+        build_session_hierarchy(&all_panes_output, process_snapshot.as_ref(), on_stale);
     if !codex_pids.is_empty()
         && let Some(snapshot) = &process_snapshot
     {
@@ -163,6 +173,7 @@ pub(crate) fn query_sessions_with_process_snapshot()
 fn build_session_hierarchy(
     all_panes_output: &str,
     process_snapshot: Option<&ProcessSnapshot>,
+    on_stale: fn(&str),
 ) -> (SessionMap, Vec<CodexPidEntry>) {
     let mut sessions_map: SessionMap = indexmap::IndexMap::new();
     let mut codex_pids: Vec<CodexPidEntry> = Vec::new();
@@ -205,7 +216,9 @@ fn build_session_hierarchy(
                 panes: Vec::new(),
             });
 
-        if let Some(pane) = parse_pane_fields_with_processes(pane_fields, process_snapshot) {
+        if let Some(pane) =
+            parse_pane_fields_with_processes(pane_fields, process_snapshot, on_stale)
+        {
             if pane.agent == AgentType::Codex
                 && let Some(pid) = pane.pane_pid
             {
@@ -270,7 +283,7 @@ fn finalize_sessions(sessions_map: SessionMap) -> Vec<SessionInfo> {
 #[cfg(test)]
 pub(crate) fn parse_pane_line(line: &str) -> Option<PaneInfo> {
     let parts = split_tmux_fields(line, '|');
-    parse_pane_fields_with_processes(&parts, None)
+    parse_pane_fields_with_processes(&parts, None, clear_agent_pane_state)
 }
 
 /// Return a candidate only for an interactive foreground command without hooks.
@@ -341,6 +354,7 @@ fn discovered_pane(
 fn parse_pane_fields_with_processes(
     parts: &[String],
     process_snapshot: Option<&ProcessSnapshot>,
+    on_stale: fn(&str),
 ) -> Option<PaneInfo> {
     if parts.len() < pane_line_field::MIN_FIELDS {
         return None;
@@ -374,7 +388,7 @@ fn parse_pane_fields_with_processes(
             })
             .unwrap_or(false);
         if !agent_still_alive {
-            clear_agent_pane_state(&parts[pane_line_field::PANE_ID]);
+            on_stale(&parts[pane_line_field::PANE_ID]);
             return None;
         }
     }
@@ -900,11 +914,11 @@ mod tests {
         let line = format!("main|@1|1|app|1|1|{}", make_pane_line(&fields));
         assert!(pane_output_needs_process_snapshot(&line));
         let node = process_snapshot("456 12345 node node server.js\n");
-        let (sessions, _) = build_session_hierarchy(&line, Some(&node));
+        let (sessions, _) = build_session_hierarchy(&line, Some(&node), |_| {});
         assert!(finalize_sessions(sessions).is_empty());
 
         let pi = process_snapshot("456 12345 pi pi\n");
-        let (sessions, _) = build_session_hierarchy(&line, Some(&pi));
+        let (sessions, _) = build_session_hierarchy(&line, Some(&pi), |_| {});
         let sessions = finalize_sessions(sessions);
         let pane = &sessions[0].windows[0].panes[0];
         assert_eq!(pane.agent, AgentType::Pi);
@@ -926,9 +940,11 @@ mod tests {
         let line = format!("main|@1|1|app|1|1|{}", make_pane_line(&fields));
         assert!(pane_output_needs_process_snapshot(&line));
         let daemon = process_snapshot("456 1 codex codex app-server\n");
-        assert!(finalize_sessions(build_session_hierarchy(&line, Some(&daemon)).0).is_empty());
+        assert!(
+            finalize_sessions(build_session_hierarchy(&line, Some(&daemon), |_| {}).0).is_empty()
+        );
         let live = process_snapshot("456 12345 /opt/bin/codex /opt/bin/codex --full-auto\n");
-        let (mut sessions, pids) = build_session_hierarchy(&line, Some(&live));
+        let (mut sessions, pids) = build_session_hierarchy(&line, Some(&live), |_| {});
         resolve_codex_permission_modes(&mut sessions, &pids, &live);
         let sessions = finalize_sessions(sessions);
         let pane = &sessions[0].windows[0].panes[0];
@@ -948,7 +964,7 @@ mod tests {
         fields[pane_line_field::DISCOVERY_STATUS] = "idle";
         fields[pane_line_field::AGENT] = "codex";
         let hooked =
-            parse_pane_fields_with_processes(&field_strings(&fields), Some(&live)).unwrap();
+            parse_pane_fields_with_processes(&field_strings(&fields), Some(&live), |_| {}).unwrap();
         assert_eq!(hooked.status, PaneStatus::Running);
         assert_eq!(hooked.prompt, "fix the bug");
         assert_eq!(hooked.path, "/custom/cwd");
@@ -1167,8 +1183,9 @@ mod tests {
         let fields = field_strings(&fields);
         let snapshot = process_snapshot("100 1 fish fish -c opencode\n101 100 opencode opencode\n");
 
-        let pane_info = parse_pane_fields_with_processes(&fields, Some(&snapshot))
-            .expect("live OpenCode child process should keep pane visible");
+        let pane_info =
+            parse_pane_fields_with_processes(&fields, Some(&snapshot), clear_agent_pane_state)
+                .expect("live OpenCode child process should keep pane visible");
 
         assert_eq!(pane_info.agent, AgentType::OpenCode);
         assert!(test_mock::contains(pane, PANE_AGENT));
@@ -1196,8 +1213,9 @@ mod tests {
             "200 1 zsh zsh -c codex\n201 200 codex /opt/homebrew/bin/codex --full-auto\n",
         );
 
-        let pane_info = parse_pane_fields_with_processes(&fields, Some(&snapshot))
-            .expect("live Codex child process should keep pane visible");
+        let pane_info =
+            parse_pane_fields_with_processes(&fields, Some(&snapshot), clear_agent_pane_state)
+                .expect("live Codex child process should keep pane visible");
 
         assert_eq!(pane_info.agent, AgentType::Codex);
         assert!(test_mock::contains(pane, PANE_AGENT));
@@ -1425,7 +1443,7 @@ mod tests {
         let line_d = make_full_pane_line("grouped", 0);
 
         let input = format!("{line_a}\n{line_b}\n{line_c}\n{line_d}");
-        let (sessions_map, _) = build_session_hierarchy(&input, None);
+        let (sessions_map, _) = build_session_hierarchy(&input, None, |_| {});
         let sessions = finalize_sessions(sessions_map);
 
         // Should produce two sessions: "primary" and "grouped"

@@ -154,6 +154,18 @@ impl PaneStatus {
         }
     }
 
+    /// Return the stable status label used by hooks and the CLI.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Background => "background",
+            Self::Waiting => "waiting",
+            Self::Idle => "idle",
+            Self::Error => "error",
+            Self::Unknown => "unknown",
+        }
+    }
+
     pub fn icon(&self) -> &'static str {
         match self {
             Self::Running => "●",
