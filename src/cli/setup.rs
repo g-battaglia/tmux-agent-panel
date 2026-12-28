@@ -12,6 +12,16 @@ fn hook_path() -> Option<String> {
         .take(3)
         .map(|dir| dir.join("hook.sh"))
         .find(|candidate| candidate.is_file())?;
+    // A Homebrew upgrade removes the old Cellar directory. Use the stable opt
+    // symlink only when it points to this exact installation, never another copy.
+    if let Some(cellar) = path.ancestors().find(|dir| dir.ends_with("Cellar"))
+        && let Some(prefix) = cellar.parent()
+    {
+        let stable = prefix.join("opt/tmux-agent-panel/libexec/hook.sh");
+        if stable.canonicalize().as_ref().ok() == Some(&path) {
+            return Some(stable.to_str()?.to_owned());
+        }
+    }
     Some(path.to_str()?.to_owned())
 }
 

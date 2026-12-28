@@ -5,14 +5,16 @@ description: Inspect agents, change filters, focus a thread, or install and trou
 
 ## Install or update
 
-1. Locate the active tmux config and check `@agent_sidebar_bin`. Reuse the existing checkout. Never load two sidebar plugins or overwrite local changes.
-2. Build from the checkout root with `cargo build --locked --release`. The executable is still named `tmux-agent-sidebar` for hook compatibility.
-3. Load `tmux-agent-sidebar.tmux` once through TPM or `run-shell`. Enable `focus-events` for keyboard focus and `mouse` for clicks. Set `@sidebar_visible` only if unset; respect a deliberately hidden panel.
-4. Verify the binary path, panel visibility and work-pane focus. Never restart the tmux server or replace a work pane.
+Check `tmux show -gqv @agent_sidebar_bin` and the active tmux config first. Use one installation only. Never load Homebrew alongside a TPM checkout or overwrite local changes.
+
+- **Homebrew:** `brew install g-battaglia/tap/tmux-agent-panel` installs tmux, both CLI names, the plugin and hook files. Use `brew upgrade g-battaglia/tap/tmux-agent-panel` for updates. Add the `run-shell` line from `brew info g-battaglia/tap/tmux-agent-panel` to the active tmux config once. The stable plugin path is `$(brew --prefix tmux-agent-panel)/libexec/tmux-agent-sidebar.tmux`. Homebrew does not edit personal configuration.
+- **Source:** build with `cargo build --locked --release` and load `tmux-agent-sidebar.tmux` once through TPM or `run-shell`. Keep the executable name `tmux-agent-sidebar` for hook compatibility.
+
+Enable `focus-events` for keyboard focus and `mouse` for clicks. Reload the config and use prefix + `e` to toggle the panel. Respect deliberately hidden panels. Verify the binary path and work-pane focus without restarting the server or replacing a work pane.
 
 ## CLI
 
-Use `tmux-agent-sidebar` (or its local alias `tmux-agent-panel`) on the intended tmux server. If it is not on PATH, use the quoted path from `tmux show -gqv @agent_sidebar_bin`. Pass `--help` for commands; no arguments starts the TUI.
+Use `tmux-agent-panel` (or `tmux-agent-sidebar` for source installs) on the intended tmux server. If it is not on PATH, use the quoted path from `tmux show -gqv @agent_sidebar_bin`. Pass `--help` for commands; no arguments starts the TUI.
 
 | Command | Behavior |
 | --- | --- |
