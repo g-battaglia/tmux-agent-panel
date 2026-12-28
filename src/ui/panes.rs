@@ -410,19 +410,13 @@ pub(super) fn render_repo_popup(frame: &mut Frame, state: &mut AppState, area: R
     }
 }
 
-/// Keep a blue outline on the local thread even while the user types in it.
-/// Direct keyboard focus takes precedence over the resting thread highlight.
+/// Highlight the frame only while Agents owns keyboard input. The row and
+/// pointer identify the active thread independently of the panel border.
 fn render_agents_frame(frame: &mut Frame, state: &mut AppState, area: Rect) -> Rect {
     let theme = &state.theme;
     let focus = &state.focus_state;
-    let border = Style::default().fg(if focus.sidebar_focused {
-        if focus.focus == Focus::ActivityLog {
-            theme.border_inactive
-        } else {
-            theme.accent
-        }
-    } else if follow_row(state).is_some() {
-        theme.status_all
+    let border = Style::default().fg(if focus.sidebar_focused && focus.focus == Focus::Panes {
+        theme.accent
     } else {
         theme.border_inactive
     });

@@ -258,9 +258,9 @@ def exercise(home, bottom_height):
             os.write(master, b"\033[B")
             wait_for(lambda: selected("%2", "alpha"))
             os.write(master, b"\r")
-            wait_for(lambda: current() == "%0")
+            wait_for(lambda: current() == "%0" and borders(240, 240))
             os.write(master, b"\033h")
-            wait_for(lambda: current() == pane)
+            wait_for(lambda: current() == pane and borders(153, 240))
             os.write(master, b"\033[A ")
             wait_for(lambda: borders(240, 153) and selected("%0", "alpha"))
             initial_filter = tm("show", "-gqv", "@sidebar_filter")
@@ -295,12 +295,13 @@ def exercise(home, bottom_height):
             )
             assert tm("show", "-gqv", "@sidebar_filter") == "running"
             tm("select-pane", "-t", "%0")
-            # Returning to the agent terminal should not leave both borders grey.
-            wait_for(lambda: borders(111, 240) and selected("%0", "alpha"))
+            # With input in the agent, only its row stays highlighted. Changing
+            # a filter must not light either panel border back up.
+            wait_for(lambda: borders(240, 240) and selected("%0", "alpha"))
             tm("set", "-g", "@sidebar_filter", "error")
-            wait_for(lambda: borders(240, 240))
+            wait_for(lambda: borders(240, 240) and not cursor("%0"))
             tm("set", "-g", "@sidebar_filter", "all")
-            wait_for(lambda: borders(111, 240) and selected("%0", "alpha"))
+            wait_for(lambda: borders(240, 240) and selected("%0", "alpha"))
             print(
                 "OK: panel borders, arrows, contextual Tab/Shift+Tab and filter wraparound"
             )
