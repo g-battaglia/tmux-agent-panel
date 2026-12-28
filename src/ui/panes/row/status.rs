@@ -8,13 +8,15 @@ use crate::tmux::PaneStatus;
 use crate::ui::icons::StatusIcons;
 use crate::ui::text::{display_width, elapsed_label, truncate_to_width};
 
+/// Return the title and whether it also displays the pane's single port.
 pub(super) fn status_row(
     pane: &crate::tmux::PaneInfo,
     ctx: &RowCtx,
     icons: &StatusIcons,
     spinner_frame: usize,
     now: u64,
-) -> Line<'static> {
+    port: Option<u16>,
+) -> (Line<'static>, bool) {
     use crate::tmux::PermissionMode;
     let theme = ctx.theme;
 
@@ -79,12 +81,44 @@ pub(super) fn status_row(
         ));
     }
 
+    // Never shorten the thread name to make room for a port. Keep a blank
+    // separator even when the digits fit but the decorative colon does not.
+    if elapsed.is_empty()
+        && let Some(port) = port
+    {
+        let digits = port.to_string();
+        let room = ctx.inner_width.saturating_sub(left_width + 1);
+        if digits.len() <= room {
+            let label = if digits.len() < room {
+                format!(":{digits}")
+            } else {
+                digits
+            };
+            let width = label.len();
+            let color = if ctx.bg.is_some() {
+                theme.text_muted
+            } else {
+                theme.port
+            };
+            let right = vec![Span::styled(
+                label,
+                ctx.apply_bg(Style::default().fg(color)),
+            )];
+            return (
+                ctx.row_line_split(left_spans, left_width, right, width),
+                true,
+            );
+        }
+    }
     let right_spans = vec![Span::styled(
         elapsed,
         ctx.apply_bg(Style::default().fg(elapsed_fg)),
     )];
 
-    ctx.row_line_split(left_spans, left_width, right_spans, elapsed_width)
+    (
+        ctx.row_line_split(left_spans, left_width, right_spans, elapsed_width),
+        false,
+    )
 }
 
 pub(super) fn running_icon_for<'a>(

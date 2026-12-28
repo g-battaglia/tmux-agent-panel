@@ -64,11 +64,19 @@ pub(super) fn branch_ports_row(
     let branch = crate::ui::text::branch_label(git_info);
     let port_text = port_display_text(ports);
 
-    if branch.is_empty() && port_text.is_none() {
-        return None;
+    let theme = ctx.theme;
+    // A standalone port list belongs under the title, not in an otherwise
+    // empty column at the far edge of the panel.
+    if branch.is_empty() {
+        let text = format!("{BRANCH_ROW_LEFT_PREFIX}{}", port_text?);
+        let text = truncate_to_width(&text, ctx.inner_width);
+        let width = display_width(&text);
+        return Some(ctx.row_line(
+            vec![Span::styled(text, Style::default().fg(theme.port))],
+            width,
+        ));
     }
 
-    let theme = ctx.theme;
     let left_prefix = BRANCH_ROW_LEFT_PREFIX;
     let right_prefix = BRANCH_ROW_PORT_PREFIX;
 
@@ -104,22 +112,15 @@ pub(super) fn branch_ports_row(
         right_width += 1;
     }
 
-    let (left_spans, left_width) = if branch.is_empty() {
-        (vec![], 0)
-    } else {
-        let left_room = ctx.inner_width.saturating_sub(right_width);
-        let max_branch_width = left_room.saturating_sub(display_width(left_prefix));
-        let truncated = truncate_to_width(&branch, max_branch_width);
-        let text = format!("{}{}", left_prefix, truncated);
-        let width = display_width(&text);
-        (
-            vec![Span::styled(
-                text,
-                ctx.apply_bg(Style::default().fg(theme.branch)),
-            )],
-            width,
-        )
-    };
+    let left_room = ctx.inner_width.saturating_sub(right_width);
+    let max_branch_width = left_room.saturating_sub(display_width(left_prefix));
+    let truncated = truncate_to_width(&branch, max_branch_width);
+    let text = format!("{left_prefix}{truncated}");
+    let left_width = display_width(&text);
+    let left_spans = vec![Span::styled(
+        text,
+        ctx.apply_bg(Style::default().fg(theme.branch)),
+    )];
 
     Some(ctx.row_line_split(left_spans, left_width, right_spans, right_width))
 }
