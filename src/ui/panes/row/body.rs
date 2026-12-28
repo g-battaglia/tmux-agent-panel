@@ -170,7 +170,7 @@ pub(super) fn prompt_row(pane: &crate::tmux::PaneInfo, ctx: &RowCtx) -> Option<L
     if preview.is_empty() {
         return None;
     }
-    let text_color = if ctx.active {
+    let text_color = if ctx.active || ctx.bg.is_some() {
         ctx.theme.text_active
     } else {
         ctx.theme.text_inactive
@@ -179,12 +179,14 @@ pub(super) fn prompt_row(pane: &crate::tmux::PaneInfo, ctx: &RowCtx) -> Option<L
     let prefix = if pane.prompt_is_response {
         Span::styled(
             "↳ ",
-            Style::default()
-                .fg(ctx.theme.response_arrow)
-                .add_modifier(Modifier::BOLD),
+            ctx.apply_bg(
+                Style::default()
+                    .fg(ctx.theme.response_arrow)
+                    .add_modifier(Modifier::BOLD),
+            ),
         )
     } else {
-        Span::raw("  ")
+        Span::styled("  ", ctx.apply_bg(Style::default()))
     };
     let width = 2 + display_width(&preview);
     let text = Span::styled(preview, ctx.apply_bg(Style::default().fg(text_color)));
@@ -194,7 +196,7 @@ pub(super) fn prompt_row(pane: &crate::tmux::PaneInfo, ctx: &RowCtx) -> Option<L
 pub(super) fn idle_hint_row(ctx: &RowCtx) -> Line<'static> {
     let text = "  Waiting for prompt…";
     let text_dw = display_width(text);
-    let idle_color = if ctx.active {
+    let idle_color = if ctx.active || ctx.bg.is_some() {
         ctx.theme.text_active
     } else {
         ctx.theme.text_inactive

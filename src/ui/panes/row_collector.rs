@@ -93,7 +93,13 @@ pub(super) fn collect(state: &AppState, width: u16) -> CollectedRows {
         collected.lines.push(Line::from(spans));
         collected.line_to_row.push(None);
 
-        for (pane, git_info) in filtered_panes.iter() {
+        for (index, (pane, git_info)) in filtered_panes.iter().enumerate() {
+            // Separate adjacent threads, not the lines belonging to a thread.
+            // The gap is neither a click target nor a keyboard stop.
+            if index > 0 {
+                collected.lines.push(Line::default());
+                collected.line_to_row.push(None);
+            }
             let is_active = state.focus_state.focused_pane_id.as_ref() == Some(&pane.pane_id);
             // In the Agents panel the background rests on the local work pane.
             // Keyboard navigation borrows it without moving the active pointer.
@@ -202,7 +208,8 @@ mod tests {
             let rows = collect(state, 33);
             rows.lines
                 .iter()
-                .skip(1)
+                .zip(&rows.line_to_row)
+                .filter_map(|(line, row)| row.map(|_| line))
                 .map(|line| {
                     let marker = &line.spans[0];
                     (
@@ -227,6 +234,27 @@ mod tests {
         assert_eq!(indicators(&state), [(true, true)]);
         state.focus_state.focused_pane_id = Some("%99".into());
         assert_eq!(indicators(&state), [(false, false)]);
+    }
+
+    /// The divider remains outside both clickable thread blocks and disappears on filtering.
+    #[test]
+    fn adjacent_threads_have_one_unselectable_gap() {
+        let mut state = AppState::new("%0".into());
+        let mut first = make_pane("%1", PaneStatus::Running);
+        first.prompt = "Build".into();
+        state.repo_groups = vec![RepoGroup {
+            name: "project".into(),
+            has_focus: true,
+            panes: vec![
+                (first, PaneGitInfo::default()),
+                (make_pane("%2", PaneStatus::Error), PaneGitInfo::default()),
+            ],
+        }];
+        let rows = collect(&state, 33);
+        assert_eq!(rows.line_to_row, [None, Some(0), Some(0), None, Some(1)]);
+        assert_eq!(rows.lines[3].width(), 0);
+        state.global.status_filter = StatusFilter::Running;
+        assert_eq!(collect(&state, 33).line_to_row, [None, Some(0), Some(0)]);
     }
 
     #[test]

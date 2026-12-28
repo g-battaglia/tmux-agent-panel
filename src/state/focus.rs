@@ -207,7 +207,7 @@ impl AppState {
         }
     }
 
-    /// In shared mode only explicit keyboard navigation may reveal a title.
+    /// In shared mode only explicit keyboard navigation may reveal a thread.
     fn select_keyboard_row(&mut self, index: usize) {
         self.global.selected_pane_row = index;
         if self.global.sync_enabled
@@ -217,6 +217,16 @@ impl AppState {
                 .iter()
                 .position(|row| *row == Some(index))
         {
+            // Reveal the complete thread when it fits. If it is taller than
+            // the viewport, keep its title visible rather than its last line.
+            let depth = self.layout.line_to_row[line..]
+                .iter()
+                .take(self.scrolls.panes.visible_height)
+                .take_while(|row| **row == Some(index))
+                .count();
+            self.scrolls
+                .panes
+                .reveal_line(line + depth.saturating_sub(1));
             self.scrolls.panes.reveal_line(line);
         }
     }
@@ -268,6 +278,23 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Moving over a separator reveals all lines that fit, always including the title.
+    #[test]
+    fn preview_scrolls_only_enough_to_show_the_block() {
+        let mut state = AppState::new("%99".into());
+        state.global.sync_enabled = true;
+        state.layout.line_to_row = vec![None, Some(0), None, Some(1), Some(1), Some(1), None];
+        state.scrolls.panes.total_lines = state.layout.line_to_row.len();
+        state.scrolls.panes.visible_height = 4;
+        state.select_keyboard_row(1);
+        assert_eq!(state.scrolls.panes.offset, 2);
+        state.select_keyboard_row(0);
+        assert_eq!(state.scrolls.panes.offset, 1);
+        state.scrolls.panes.visible_height = 2;
+        state.select_keyboard_row(1);
+        assert_eq!(state.scrolls.panes.offset, 3);
+    }
 
     #[test]
     fn focus_default_is_panes() {

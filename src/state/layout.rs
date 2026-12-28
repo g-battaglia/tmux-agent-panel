@@ -324,6 +324,19 @@ impl AppState {
         if let Some(Some(agent_row)) = self.layout.line_to_row.get(line_index) {
             self.global.selected_pane_row = *agent_row;
             self.global.queue_cursor_save();
+            // tmux focused the sidebar on mouse-down. Jumping back to the
+            // current thread here would send the next arrows to its terminal.
+            if self
+                .layout
+                .pane_row_targets
+                .get(*agent_row)
+                .is_some_and(|target| {
+                    self.focus_state.focused_pane_id.as_ref() == Some(&target.pane_id)
+                })
+            {
+                self.focus_state.begin_keyboard_navigation();
+                return;
+            }
             self.activate_selected_pane();
         }
     }

@@ -162,9 +162,21 @@ def exercise(home, bottom_height):
         # Simulate a sidebar left focused in both a detached session and its inactive window.
         for work in ("%1", "%2"):
             tm("select-pane", "-t", sidebar(work))
-        # A slow click must leave the highlight on the active title even if a
-        # different global cursor was saved. Focus only changes the border.
+        # Clicking the current thread must leave the next arrows in Agents.
+        # Previously the click immediately returned input to the work terminal.
         wait_for(lambda: selected("%0", "alpha"))
+        click("alpha")
+        time.sleep(1.15)
+        assert current() == sidebar("%0"), "Active thread click lost keyboard focus"
+        os.write(master, b"\033[B")
+        wait_for(lambda: selected("%0", "beta"))
+        os.write(master, b"\033[A")
+        wait_for(lambda: selected("%0", "alpha"))
+        os.write(master, b"\r")
+        wait_for(lambda: current() == "%0")
+        print("OK: active thread click keeps arrows in Agents until Enter")
+
+        # Passive focus must not restore a different global cursor.
         tm("set", "-g", "@sidebar_cursor", "2")
         drain_client()
         tm("select-pane", "-t", sidebar("%0"))

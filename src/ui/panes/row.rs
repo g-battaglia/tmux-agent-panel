@@ -35,37 +35,33 @@ pub(super) fn render_pane_lines_with_ports(
     spinner_frame: usize,
     now: u64,
 ) -> Vec<Line<'static>> {
-    // The highlight is always one line high, regardless of optional metadata.
-    let plain_ctx = RowCtx {
+    let bg = selected.then_some(theme.selection_bg);
+    let apply_bg = |style: Style| match bg {
+        Some(c) => style.bg(c),
+        None => style,
+    };
+    // Every line of the thread shares a background. Only the title gets ▸.
+    let metadata_ctx = RowCtx {
         marker_char: " ",
-        marker_style: Style::default(),
+        marker_style: apply_bg(Style::default()),
         inner_width: width.saturating_sub(2),
         theme,
-        bg: None,
+        bg,
         active,
     };
-    let mut title_ctx = RowCtx {
+    let title_ctx = RowCtx {
         marker_char: if active { ACTIVE_MARKER } else { " " },
-        bg: selected.then_some(theme.selection_bg),
-        ..plain_ctx
+        marker_style: if active {
+            apply_bg(Style::default().fg(theme.accent))
+        } else {
+            metadata_ctx.marker_style
+        },
+        ..metadata_ctx
     };
-    let marker = if active {
-        Style::default().fg(theme.accent)
-    } else {
-        Style::default()
-    };
-    title_ctx.marker_style = title_ctx.apply_bg(marker);
-
-    // Keep branch and worktree controls together. Only a lone port can move up.
-    let candidate = match ports {
-        Some([port]) if git_info.branch.is_none() => Some(*port),
-        _ => None,
-    };
-    let (title, port_shown) = status_row(pane, &title_ctx, icons, spinner_frame, now, candidate);
-    let mut out = vec![title];
-    let ctx = &plain_ctx;
-    if !port_shown && let Some(line) = branch_ports_row(git_info, ports, pane.sidebar_spawned, ctx)
-    {
+    let ctx = &metadata_ctx;
+    let mut out: Vec<Line<'static>> = Vec::with_capacity(8);
+    out.push(status_row(pane, &title_ctx, icons, spinner_frame, now));
+    if let Some(line) = branch_ports_row(git_info, ports, pane.sidebar_spawned, ctx) {
         out.push(line);
     }
     if let Some(line) = task_progress_row(task_progress, ctx) {
@@ -777,78 +773,6 @@ mod tests {
         assert!(hint.contains("Waiting for prompt"));
     }
 
-    /// A 37-column framed panel leaves 33 cells for the title, marker and port.
-    #[test]
-    fn single_port_uses_spare_title_cells_without_moving_the_thread() {
-        let mut thread = pane(PermissionMode::Default, PaneStatus::Idle, "");
-        thread.current_command = "codex".into();
-        thread.session_name = "codex · Check the build".into();
-        let theme = ColorTheme::default();
-        for (width, expected) in [
-            (33, "▸ ○ codex · Check the build 12345"),
-            (34, "▸ ○ codex · Check the build :12345"),
-        ] {
-            let lines = render_pane_lines_with_ports(
-                &thread,
-                &PaneGitInfo::default(),
-                Some(&[12345]),
-                None,
-                true,
-                true,
-                width,
-                &StatusIcons::default(),
-                &theme,
-                0,
-                0,
-            );
-            assert_eq!(lines.len(), 1);
-            assert_eq!(line_text(&lines[0]), expected);
-            assert_eq!(lines[0].width(), width);
-        }
-    }
-
-    /// Metadata must not obscure a title, timer or branch, or grow the highlight.
-    #[test]
-    fn port_fallback_keeps_metadata_out_of_the_selection() {
-        let theme = ColorTheme::default();
-        let mut thread = pane(PermissionMode::Default, PaneStatus::Running, "");
-        thread.session_name = "codex · 東京".into();
-        for (width, branch, timer) in [
-            (18, None, None),
-            (33, Some("main"), None),
-            (33, None, Some(1)),
-        ] {
-            thread.started_at = timer;
-            let git = PaneGitInfo {
-                branch: branch.map(str::to_owned),
-                ..Default::default()
-            };
-            let lines = render_pane_lines_with_ports(
-                &thread,
-                &git,
-                Some(&[12345]),
-                None,
-                true,
-                true,
-                width,
-                &StatusIcons::default(),
-                &theme,
-                0,
-                66,
-            );
-            assert_eq!(lines.len(), 2);
-            assert!(line_text(&lines[0]).contains("東京"));
-            assert!(line_text(&lines[1]).contains(":12345"));
-            assert!(lines[1].spans.iter().all(|span| span.style.bg.is_none()));
-            if timer.is_some() {
-                assert!(line_text(&lines[0]).ends_with("1m5s"));
-            }
-            if branch.is_some() {
-                assert!(line_text(&lines[1]).contains("main"));
-            }
-        }
-    }
-
     #[test]
     fn branch_ports_row_renders_port_only_without_branch() {
         let theme = ColorTheme::default();
@@ -1140,32 +1064,46 @@ mod tests {
         );
     }
 
+    /// Keyboard selection covers every cell, including metadata and reply prefixes.
     #[test]
-    fn render_pane_lines_selected_leaves_content_rows_unhighlighted() {
+    fn selection_fills_the_entire_thread() {
         let theme = ColorTheme::default();
-        let pane = pane(PermissionMode::Auto, PaneStatus::Running, "do work");
-        let lines = render_pane_lines_with_ports(
-            &pane,
-            &PaneGitInfo::default(),
-            None,
-            None,
-            true, // selected
-            false,
-            40,
-            &StatusIcons::default(),
-            &theme,
-            0,
-            0,
-        );
-
-        assert!(
-            lines
-                .iter()
-                .skip(1)
-                .flat_map(|line| &line.spans)
-                .all(|span| span.style.bg != Some(theme.selection_bg)),
-            "content rows should not carry the selection background"
-        );
+        let git = PaneGitInfo {
+            branch: Some("main".into()),
+            ..Default::default()
+        };
+        for reply in [false, true] {
+            let mut thread = pane_with_response(
+                PermissionMode::Auto,
+                PaneStatus::Waiting,
+                "Review this change",
+                reply,
+            );
+            thread.wait_reason = "permission_prompt".into();
+            thread.subagents.push("Review".into());
+            let lines = render_pane_lines_with_ports(
+                &thread,
+                &git,
+                Some(&[3000]),
+                None,
+                true,
+                false,
+                33,
+                &StatusIcons::default(),
+                &theme,
+                0,
+                0,
+            );
+            assert_eq!(lines.len(), 5);
+            for line in lines {
+                assert_eq!(line.width(), 33);
+                assert!(
+                    line.spans
+                        .iter()
+                        .all(|span| span.style.bg == Some(theme.selection_bg))
+                );
+            }
+        }
     }
 
     #[test]
@@ -1207,7 +1145,7 @@ mod tests {
         let theme = ColorTheme::default();
         let ctx = test_ctx(&theme, 40, false);
         let pane = pane(PermissionMode::Default, PaneStatus::Running, "");
-        let (line, _) = status_row(&pane, &ctx, &StatusIcons::default(), 0, 0, None);
+        let line = status_row(&pane, &ctx, &StatusIcons::default(), 0, 0);
         let text = line_text(&line);
         // Default mode has an empty badge string — no extra badge token should appear.
         assert!(
