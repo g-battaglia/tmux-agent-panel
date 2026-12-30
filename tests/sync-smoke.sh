@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 binary=${1:-"$root/target/release/tmux-agent-sidebar"}
 [[ -x "$binary" && "$binary" == /* ]] || { echo 'Expected an absolute path to the built binary' >&2; exit 1; }
 sandbox=$(mktemp -d /tmp/sidebar-sync.XXXXXXXX)
-export HOME="$sandbox"
+export HOME="$sandbox" XDG_STATE_HOME="$sandbox/state"
 unset TMUX TMUX_PANE
 export SHELL=/bin/sh
 cd "$HOME"
@@ -131,3 +131,60 @@ wait_for all_tabs Git
 [[ $(t show -gv @sidebar_repo_filter) == alpha ]]
 [[ $(t list-panes -a -F '#{pane_id}' -f '#{!=:#{@pane_role},sidebar}' | wc -l) -eq 5 ]]
 echo 'OK: visibility, new sessions/windows, focus, filters, shared Activity/Git, reopen and reload'
+
+# A programmatic resize must not unzoom another window or feed its local
+# constraints back into the shared preference. Keep the same panes throughout.
+all_widths() {
+    local widths
+    widths=$(t list-panes -a -F '#{pane_width}' -f '#{==:#{@pane_role},sidebar}' | sort -u)
+    [[ "$widths" == "$1" ]]
+}
+width_is() { [[ $(t display -pt "$1" '#{pane_width}') == "$2" ]]; }
+[[ $(t show-hooks -g window-layout-changed | grep -c '@sidebar_resize_pending') == 1 ]]
+original=$(sidebars)
+first=$(sidebars | head -1)
+last=$(sidebars | tail -1)
+t resize-pane -Z -t "$last"
+t resize-pane -x 49 -t "$first"
+wait_for width_is "$(sidebars | head -2 | tail -1)" 49
+[[ $(t display -pt "$last" '#{window_zoomed_flag}') == 1 ]]
+t resize-pane -Z -t "$last"
+wait_for all_widths 49
+t resize-window -t "$first" -x 42
+wait_for width_is "$first" 40
+[[ $(t show -gv @sidebar_saved_width) == 49 ]]
+t resize-window -t "$first" -x 240
+wait_for all_widths 49
+[[ $(sidebars) == "$original" ]]
+# Hide immediately after moving the divider, before the queued hook runs.
+t resize-pane -t "$last" -x 45
+toggle
+wait_for counts 0
+toggle
+wait_for counts 1
+all_widths 45
+t new-window -dt one 'sleep 90'
+wait_for counts 1
+all_widths 45
+[[ $(t show -gv @sidebar_width) == 37 ]]
+[[ $(<"$XDG_STATE_HOME/tmux-agent-panel/test.sock.width") == 45 ]]
+
+# A fresh server has no tmux options from the first run. The split must start
+# at the saved width, even on the opposite side and with a percentage default.
+t kill-server
+t new-session -d -s fresh -x 160 -y 40 'sleep 90'
+t set -g @agent_sidebar_bin "$binary"
+t set -g @sidebar_position right
+t set -g @sidebar_visible on
+t set -g @sidebar_width 20%
+t source-file "$root/agent-sidebar.conf"
+wait_for counts 1
+all_widths 45
+[[ $(t display -pt "$(sidebars)" '#{pane_right}') == 159 ]]
+t set -g @sidebar_sync off
+t source-file "$root/agent-sidebar.conf"
+[[ $(t show-hooks -g window-layout-changed) != *'@sidebar_resize_pending'* ]]
+t new-window -dt fresh 'sleep 90'
+wait_for counts 1
+width_is "$(sidebars | tail -1)" 32
+echo 'OK: shared width, zoom, clamping, immediate reopen, new windows, server restart and sync off'

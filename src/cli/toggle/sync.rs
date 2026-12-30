@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use super::width::{self, Sidebar};
 use crate::tmux;
 
 /// Serialize hooks and explicit toggles so two requests never split the same window twice.
@@ -26,26 +27,28 @@ pub(super) fn enabled() -> bool {
 
 /// A window can be linked into multiple sessions. Only record its panes once.
 #[derive(Default)]
-struct Window {
+struct Window<'a> {
     /// An ordinary pane to split from, never a sidebar-only orphan.
     work_pane: Option<String>,
     /// Only panes explicitly tagged by the plugin may be closed.
-    sidebars: Vec<String>,
+    sidebars: Vec<Sidebar<'a>>,
 }
 
-/// Parse IDs and roles only. In particular, paths containing delimiters are not shell input.
-fn windows(output: &str) -> BTreeMap<&str, Window> {
+/// Read roles and geometry together so a delayed hook never publishes a stale event.
+fn windows(output: &str) -> BTreeMap<&str, Window<'_>> {
     let mut windows = BTreeMap::new();
     for line in output.lines() {
-        let mut fields = line.splitn(3, '|');
+        let mut fields = line.splitn(7, '|');
         let (Some(id), Some(pane), Some(role)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
         let window = windows.entry(id).or_insert_with(Window::default);
         if role == "sidebar" {
-            if !window.sidebars.iter().any(|existing| existing == pane) {
-                window.sidebars.push(pane.to_owned());
+            if !window.sidebars.iter().any(|existing| existing.id == pane)
+                && let Some(sidebar) = Sidebar::parse(pane, fields)
+            {
+                window.sidebars.push(sidebar);
             }
         } else if window.work_pane.is_none() {
             window.work_pane = Some(pane.to_owned());
@@ -63,36 +66,56 @@ pub(super) fn reconcile(toggle: bool) -> i32 {
         return 1;
     }
     let _lock = VisibilityLock;
+    // Re-arm the hook before sampling. Later drag events can queue another
+    // pass; the lock keeps them ordered with splits, reloads and toggles.
     let Some(output) = tmux::run_tmux(&[
+        "set",
+        "-guq",
+        "@sidebar_resize_pending",
+        ";",
         "list-panes",
         "-a",
         "-F",
-        "#{window_id}|#{pane_id}|#{@pane_role}",
+        concat!(
+            "#{window_id}|#{pane_id}|#{@pane_role}|#{pane_width}:#{window_width}:#{window_panes}|",
+            "#{window_zoomed_flag}|#{@sidebar_geometry}|#{@sidebar_width}"
+        ),
     ]) else {
         return 1;
     };
     let windows = windows(&output);
-    let visible = match tmux::get_option(VISIBLE).as_deref() {
+    // Capture a final drag even if the user hides the panel before the hook runs.
+    let sidebars = windows
+        .values()
+        .filter(|window| window.work_pane.is_some())
+        .flat_map(|window| &window.sidebars);
+    let manual = sidebars.clone().find_map(Sidebar::manual_width);
+    let saved = width::resolve(manual);
+    let preference = tmux::get_option(VISIBLE);
+    let visible = match preference.as_deref() {
         Some("on") => true,
         Some("off") => false,
         _ => windows.values().any(|window| !window.sidebars.is_empty()),
     };
     let show = visible != toggle;
-    if tmux::run_tmux(&["set", "-g", VISIBLE, if show { "on" } else { "off" }]).is_none() {
+    let value = if show { "on" } else { "off" };
+    if preference.as_deref() != Some(value)
+        && tmux::run_tmux(&["set", "-g", VISIBLE, value]).is_none()
+    {
         return 1;
     }
 
-    let mut result = 0;
+    let mut result = i32::from(show && !width::apply(sidebars, saved, manual.is_some()));
     for (id, window) in windows {
         let Some(work_pane) = window.work_pane else {
             continue;
         };
         if show && window.sidebars.is_empty() {
             let path = tmux::get_pane_path(&work_pane).unwrap_or_else(|| "~".into());
-            result |= super::toggle_window(id, &path, true);
+            result |= super::toggle_window(id, &path, true, saved);
         } else if !show {
-            for pane in window.sidebars {
-                if tmux::run_tmux(&["kill-pane", "-t", &pane]).is_none() {
+            for sidebar in window.sidebars {
+                if tmux::run_tmux(&["kill-pane", "-t", sidebar.id]).is_none() {
                     result = 1;
                 }
             }
@@ -108,10 +131,15 @@ mod tests {
     /// Linked windows should be visited once, even when repeated in `list-panes -a`.
     #[test]
     fn deduplicates_linked_windows_and_marks_orphans() {
-        let parsed =
-            windows("@1|%2|sidebar\n@1|%3|\n@1|%2|sidebar\n@2|%4|sidebar\n@3|%5|agent\ninvalid");
+        let parsed = windows(concat!(
+            "@1|%2|sidebar|43:120:2|0|37:120:2|37\n@1|%3|\n",
+            "@1|%2|sidebar|43:120:2|0|37:120:2|37\n",
+            "@2|%4|sidebar|120:120:1|0|37:120:2|37\n@3|%5|agent\ninvalid"
+        ));
         assert_eq!(parsed.len(), 3);
-        assert_eq!(parsed["@1"].sidebars, ["%2"]);
+        assert_eq!(parsed["@1"].sidebars.len(), 1);
+        assert_eq!(parsed["@1"].sidebars[0].id, "%2");
+        assert_eq!(parsed["@1"].sidebars[0].manual_width(), Some(43));
         assert_eq!(parsed["@1"].work_pane.as_deref(), Some("%3"));
         assert!(parsed["@2"].work_pane.is_none());
         assert!(parsed["@3"].sidebars.is_empty());

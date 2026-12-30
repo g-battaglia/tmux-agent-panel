@@ -473,6 +473,36 @@ def exercise(home, bottom_height):
                 assert tm("show", "-gv", "@sidebar_filter") == value
         wait_for(lambda: all_at("alpha"))
         print("OK: framed status counters receive clicks at their rendered positions")
+
+        # Observe every divider change, not just the final width: a stale peer
+        # must never pull the mouse back or briefly paint the configured width.
+        tm(
+            "set-hook",
+            "-ga",
+            "window-layout-changed",
+            'set -agF @widths "#{window_id}:#{P:#{?#{==:#{@pane_role},sidebar},#{pane_width},}},"',
+        )
+        drain_client()
+        os.write(master, b"\033[<0;37;4M")  # First cell after the 36-column sidebar.
+        for col in range(38, 48):
+            os.write(master, f"\033[<32;{col};4M".encode())
+            time.sleep(0.025)
+        os.write(master, b"\033[<0;47;4m")
+        wait_for(lambda: tm("show", "-gqv", "@sidebar_saved_width") == "46")
+        wait_for(
+            lambda: all(tm("display", "-pt", p, "#{pane_width}") == "46" for p in panes)
+        )
+        assert panes == [sidebar(work) for work in ("%0", "%1", "%2")]
+        for work in ("%1", "%2", "%0"):
+            tm("switch-client", "-t", work)
+            assert current() == work
+        trace = tm("show", "-gv", "@widths")
+        for window in ("@0", "@1", "@2"):
+            widths = [int(n) for n in re.findall(rf"{window}:(\d+),", trace)]
+            assert widths and widths[-1] == 46 and widths == sorted(set(widths)), trace
+        print(
+            "OK: mouse drag updates hidden windows without divider bounce or pane replacement"
+        )
     finally:
         subprocess.run(
             cmd + ["kill-server"], cwd=home, env=env, stderr=subprocess.DEVNULL

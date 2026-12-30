@@ -12,6 +12,12 @@ Check `tmux show -gqv @agent_sidebar_bin` and the active tmux config first. Use 
 
 Enable `focus-events` for keyboard focus and `mouse` for clicks. Switching windows or sessions returns input to the last work pane if the destination sidebar was active. Select the sidebar explicitly to navigate it with the keyboard. Reload the config and use prefix + `e` to toggle the panel. Respect deliberately hidden panels. Verify the binary path and work-pane focus without restarting the server or replacing a work pane.
 
+## Sidebar width
+
+With `@sidebar_sync on` (default), drag the divider or use `resize-pane`. All windows on the server share the chosen width in columns, including new windows and reopened panels. Zoom and narrow windows do not change the saved width. `@sidebar_width` (columns or a percentage) is the initial default; `@sidebar_sync off` keeps resizing local.
+
+The live value is `tmux show -gqv @sidebar_saved_width`. It survives server restarts in `${XDG_STATE_HOME:-$HOME/.local/state}/tmux-agent-panel/<socket-name>.width` (`default.width` for the default socket). To reset, hide the panels, remove that server's width file, run `tmux set -gu @sidebar_saved_width`, then reopen.
+
 ## CLI
 
 Use `tmux-agent-panel` (or `tmux-agent-sidebar` for source installs) on the intended tmux server. If it is not on PATH, use the quoted path from `tmux show -gqv @agent_sidebar_bin`. Pass `--help` for commands; no arguments starts the TUI.

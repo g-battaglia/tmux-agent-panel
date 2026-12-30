@@ -1,6 +1,7 @@
 //! Toggle sidebar panes locally or across all windows on the same server.
 
 mod sync;
+mod width;
 
 use std::collections::HashSet;
 
@@ -36,38 +37,24 @@ pub(crate) fn cmd_toggle(args: &[String]) -> i32 {
     if sync::enabled() {
         return sync::reconcile(!create_only);
     }
-    toggle_window(window_id, pane_path, create_only)
+    toggle_window(window_id, pane_path, create_only, None)
 }
 
-/// Split only when necessary, leaving the focused work pane in place.
-fn toggle_window(window_id: &str, pane_path: &str, create_only: bool) -> i32 {
-    // Check sidebar width setting
-    let sidebar_width_setting = {
-        let s = tmux::display_message(window_id, &format!("#{{{}}}", tmux::SIDEBAR_WIDTH));
-        if s.is_empty() { "30".to_string() } else { s }
+/// Split at the final width so tmux never paints a temporary default-sized pane.
+fn toggle_window(
+    window_id: &str,
+    pane_path: &str,
+    create_only: bool,
+    saved_width: Option<u32>,
+) -> i32 {
+    let settings = tmux::display_message(
+        window_id,
+        &format!("#{{window_width}}|#{{{}}}", tmux::SIDEBAR_WIDTH),
+    );
+    let Some((columns, setting)) = settings.split_once('|') else {
+        return 1;
     };
-
-    let sidebar_width = if sidebar_width_setting.ends_with('%') {
-        let window_width: u32 = tmux::display_message(window_id, "#{window_width}")
-            .parse()
-            .unwrap_or(0);
-        let pct: u32 = sidebar_width_setting
-            .trim_end_matches('%')
-            .parse()
-            .unwrap_or(15);
-        if window_width > 0 && pct > 0 {
-            let w = window_width * pct / 100;
-            if w < 1 {
-                "1".to_string()
-            } else {
-                w.to_string()
-            }
-        } else {
-            sidebar_width_setting
-        }
-    } else {
-        sidebar_width_setting
-    };
+    let sidebar_width = width::columns(saved_width, setting, columns.parse().unwrap_or(0));
 
     let sidebar_position = SidebarPosition::from_setting(&tmux::display_message(
         window_id,
@@ -121,7 +108,7 @@ fn toggle_window(window_id: &str, pane_path: &str, create_only: bool) -> i32 {
         "-d",
         split_flags,
         "-l",
-        &sidebar_width,
+        &sidebar_width.to_string(),
         "-t",
         &target_pane,
         "-c",
@@ -137,8 +124,8 @@ fn toggle_window(window_id: &str, pane_path: &str, create_only: bool) -> i32 {
     if sidebar_pane.is_empty() {
         return 1;
     }
-    tmux::set_pane_option(&sidebar_pane, tmux::PANE_ROLE, "sidebar");
-    0
+    // Mark the initial split and its actual geometry in the same tmux queue.
+    width::register(&sidebar_pane)
 }
 
 /// Toggle the stored preference in synchronized mode, or use the legacy one-shot toggle.
@@ -169,7 +156,7 @@ pub(crate) fn cmd_toggle_all(_args: &[String]) -> i32 {
         ])
         .unwrap_or_default();
         for (window_id, pane_path) in unique_window_paths(&all_windows) {
-            toggle_window(&window_id, &pane_path, true);
+            toggle_window(&window_id, &pane_path, true, None);
         }
     }
 
