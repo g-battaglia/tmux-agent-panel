@@ -35,6 +35,10 @@ t set -g @sidebar_visible on
 t set -g @sidebar_pulse off
 t set -g @sidebar_bottom_height 8
 t set -g @sidebar_key_all C-e
+# A reload must preserve unrelated hooks and install each focus repair once.
+for event in session-window-changed client-session-changed; do
+    t set-hook -ga "$event" 'set -g @other_plugin_seen 1'
+done
 t source-file "$root/agent-sidebar.conf"
 
 sidebars() { t list-panes -a -F '#{pane_id}' -f '#{==:#{@pane_role},sidebar}' | sort -u; }
@@ -116,6 +120,10 @@ t run-shell '"#{@agent_sidebar_bin}" sync'
 counts 0
 [[ $(t show-hooks -g window-linked | grep -c '@agent_sidebar_bin') == 1 ]]
 [[ $(t show-hooks -g after-kill-pane | grep -c '@agent_sidebar_bin') == 1 ]]
+for event in session-window-changed client-session-changed; do
+    [[ $(t show-hooks -g "$event" | grep -c '@pane_role') == 1 ]]
+    [[ $(t show-hooks -g "$event" | grep -c '@other_plugin_seen') == 1 ]]
+done
 toggle
 wait_for counts 1
 wait_for filtered

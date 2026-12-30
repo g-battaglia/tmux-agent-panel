@@ -206,6 +206,25 @@ def exercise(home, bottom_height):
             print(
                 "OK: CLI filters, unfiltered inventory, read-only discovery and focus"
             )
+        # Native navigation targets a session or window, not a particular pane.
+        # Leave each sidebar selected as a user would before switching away.
+        tm("select-window", "-t", "two:0")
+        for work in ("%0", "%1", "%2"):
+            tm("select-pane", "-t", sidebar(work))
+        assert current() == sidebar("%0"), "Explicit sidebar focus was stolen"
+        tm("switch-client", "-t", "two")
+        assert current() == "%1", "Session switch landed in the sidebar"
+        tm("next-window", "-t", "two")
+        assert current() == "%2", "Next window landed in the sidebar"
+        tm("select-pane", "-t", sidebar("%2"))
+        tm("previous-window", "-t", "two")
+        assert current() == "%1", "An already active work pane must stay active"
+        tm("select-window", "-t", "two:1")
+        assert current() == "%2", "Direct window selection landed in the sidebar"
+        tm("switch-client", "-t", "one")
+        assert current() == "%0", "Returning to a session lost conversation focus"
+        print("OK: native session and window switches restore conversation focus")
+
         # Simulate a sidebar left focused in both a detached session and its inactive window.
         for work in ("%1", "%2"):
             tm("select-pane", "-t", sidebar(work))
@@ -336,7 +355,7 @@ def exercise(home, bottom_height):
         )
         tm(
             "set-hook",
-            "-g",
+            "-ga",
             "client-session-changed",
             'set -agF @visited "#{window_id},"',
         )
@@ -379,7 +398,7 @@ def exercise(home, bottom_height):
             tm(
                 "set-hook",
                 "-g",
-                "client-session-changed",
+                "client-session-changed[10]",
                 f"capture-pane -t {pane} -b arrival",
             )
 
