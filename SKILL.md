@@ -10,7 +10,7 @@ Check `tmux show -gqv @agent_sidebar_bin` and the active tmux config first. Use 
 - **Homebrew:** `brew install g-battaglia/tap/tmux-agent-panel` installs tmux, both CLI names, the plugin and hook files. Use `brew upgrade g-battaglia/tap/tmux-agent-panel` for updates. Add the `run-shell` line from `brew info g-battaglia/tap/tmux-agent-panel` to the active tmux config once. The stable plugin path is `$(brew --prefix tmux-agent-panel)/libexec/tmux-agent-sidebar.tmux`. Homebrew does not edit personal configuration.
 - **Source:** build with `cargo build --locked --release` and load `tmux-agent-sidebar.tmux` once through TPM or `run-shell`. Keep the executable name `tmux-agent-sidebar` for hook compatibility.
 
-Enable `focus-events` for keyboard focus and `mouse` for clicks. Reload the config and use prefix + `e` to toggle the panel. Respect deliberately hidden panels. Verify the binary path and work-pane focus without restarting the server or replacing a work pane.
+Enable `focus-events` for keyboard focus and `mouse` for clicks. Switching windows or sessions returns input to the last work pane if the destination sidebar was active. Select the sidebar explicitly to navigate it with the keyboard. Reload the config and use prefix + `e` to toggle the panel. Respect deliberately hidden panels. Verify the binary path and work-pane focus without restarting the server or replacing a work pane.
 
 ## CLI
 
