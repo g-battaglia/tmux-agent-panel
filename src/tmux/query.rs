@@ -61,6 +61,8 @@ pub(super) mod pane_line_field {
     pub const BG_CMD: usize = 21; // absolute 27 (@pane_bg_cmd)
     /// Live terminal hint for discovery or a stale Claude idle hook.
     pub const DISCOVERY_STATUS: usize = 22;
+    /// The tmux server PID scopes otherwise reusable pane identifiers.
+    pub const SERVER: usize = 23;
     /// Minimum number of fields the pane-line suffix must contain.
     /// Equals `session_line_field::MIN_FIELDS - PANE_LINE_OFFSET`.
     pub const MIN_FIELDS: usize = 22;
@@ -119,6 +121,7 @@ fn pane_format() -> String {
             "#{?#{C/r:^⏸ },waiting,#{?#{C/r:^── [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] },running,idle}},}}}"
         )
         .to_owned(),
+        q("pid"),
     ]
     .join("|")
 }
@@ -334,6 +337,16 @@ fn discovered_pane(
         return None;
     }
     let session_name = discovered_title(&agent, &fields[pane_line_field::TITLE]);
+    let mut status = PaneStatus::from_label(&fields[pane_line_field::DISCOVERY_STATUS]);
+    let pi_work = (agent == AgentType::Pi).then(|| {
+        super::pi_work::observe(
+            processes,
+            pid,
+            fields.get(pane_line_field::SERVER),
+            &fields[pane_line_field::PANE_ID],
+            &mut status,
+        )
+    });
     Some(PaneInfo {
         agent,
         pane_id: fields[pane_line_field::PANE_ID].clone(),
@@ -341,7 +354,8 @@ fn discovered_pane(
         pane_pid: Some(pid),
         path: fields[pane_line_field::PANE_CURRENT_PATH].clone(),
         current_command: fields[pane_line_field::PANE_CURRENT_COMMAND].clone(),
-        status: PaneStatus::from_label(&fields[pane_line_field::DISCOVERY_STATUS]),
+        status,
+        pi_work,
         session_name,
         session_id: None,
         attention: false,
@@ -462,6 +476,7 @@ fn parse_pane_fields_with_processes(
         session_id,
         session_name: String::new(),
         sidebar_spawned: parts[pane_line_field::SIDEBAR_SPAWNED] == "1",
+        pi_work: None,
         bg_shell_cmd: {
             let raw = &parts[pane_line_field::BG_CMD];
             if raw.is_empty() {
@@ -721,6 +736,7 @@ mod tests {
             session_name: String::new(),
             sidebar_spawned: false,
             bg_shell_cmd: None,
+            pi_work: None,
         }
     }
 
@@ -1397,6 +1413,7 @@ mod tests {
                     session_name: String::new(),
                     sidebar_spawned: false,
                     bg_shell_cmd: None,
+                    pi_work: None,
                 }],
             },
         );

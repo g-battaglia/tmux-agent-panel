@@ -164,6 +164,23 @@ pub(super) fn preview_text(text: &str, width: usize) -> String {
     format!("{}…", &plain[..end])
 }
 
+/// Never replace the chat icon with a child job's state.
+pub(super) fn pi_summary(pane: &crate::tmux::PaneInfo, ctx: &RowCtx) -> Option<Span<'static>> {
+    let work = pane
+        .pi_work
+        .as_ref()
+        .filter(|work| !work.label.is_empty())?;
+    let color = if work.active {
+        ctx.theme.status_running
+    } else {
+        ctx.theme.text_muted
+    };
+    Some(Span::styled(
+        work.label.clone(),
+        ctx.apply_bg(Style::default().fg(color)),
+    ))
+}
+
 /// Pick the most useful detail for the fixed-height list, prioritizing blocked work.
 pub(super) fn activity_summary(
     pane: &crate::tmux::PaneInfo,
@@ -178,6 +195,8 @@ pub(super) fn activity_summary(
             theme.wait_reason
         };
         (wait_reason_label(&pane.wait_reason), color)
+    } else if let Some(work) = pi_summary(pane, ctx) {
+        return Some(work);
     } else if let Some(cmd) = &pane.bg_shell_cmd {
         (format!("$ {cmd}"), theme.status_running)
     } else if let Some(tasks) = progress.filter(|tasks| !tasks.is_empty()) {

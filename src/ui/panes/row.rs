@@ -53,7 +53,16 @@ pub(super) fn render_thread(
     let summary = body::activity_summary(pane, progress, &details);
     vec![
         status_row(pane, &title, &state.icons, state.spinner_frame, state.now),
-        branch::detail_row(git_info, ports, pane.sidebar_spawned, &details, summary),
+        branch::detail_row(
+            git_info,
+            ports,
+            pane.sidebar_spawned,
+            &details,
+            summary,
+            pane.pi_work
+                .as_ref()
+                .is_some_and(|work| !work.label.is_empty()),
+        ),
     ]
 }
 
@@ -111,6 +120,12 @@ fn render_pane_lines_with_ports(
     out.push(status_row(pane, &title_ctx, icons, spinner_frame, now));
     if let Some(line) = branch_ports_row(git_info, ports, pane.sidebar_spawned, ctx) {
         out.push(line);
+    }
+    if let Some(mut span) = body::pi_summary(pane, ctx) {
+        let preview = body::preview_text(&span.content, ctx.inner_width);
+        let width = crate::ui::text::display_width(&preview);
+        span.content = preview.into();
+        out.push(ctx.row_line(vec![span], width));
     }
     if let Some(line) = task_progress_row(task_progress, ctx) {
         out.push(line);
@@ -178,6 +193,7 @@ mod tests {
             session_name: String::new(),
             sidebar_spawned: false,
             bg_shell_cmd: None,
+            pi_work: None,
         }
     }
 
@@ -196,6 +212,33 @@ mod tests {
             theme,
             bg: None,
             active,
+        }
+    }
+
+    /// Both layouts retain the parent icon and a separate work summary.
+    #[test]
+    fn idle_pi_has_visible_background_jobs() {
+        let mut pane = pane(PermissionMode::Default, PaneStatus::Idle, "");
+        pane.agent = AgentType::Pi;
+        pane.pi_work = Some(crate::tmux::PiWork {
+            active: true,
+            label: "2 jobs · 1 workflow".into(),
+        });
+        let mut state = crate::state::AppState::new("%99".into());
+        for framed in [true, false] {
+            state.agents_frame = framed;
+            let lines = render_thread(&state, &pane, &PaneGitInfo::default(), false, false, 37);
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line_text(line).contains("2 jobs · 1 workflow"))
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| display_width(&line_text(line)) <= 37)
+            );
+            assert!(line_text(&lines[0]).contains(state.icons.status_icon(&PaneStatus::Idle)));
         }
     }
 

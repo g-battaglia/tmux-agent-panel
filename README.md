@@ -10,4 +10,6 @@ See which Claude Code, Codex, OpenCode or Pi thread needs input. Jump straight t
 
 [Setup & CLI](SKILL.md) · [MIT license](LICENSE)
 
+With the [Monitor Pi bridge](https://github.com/g-battaglia/tmux-agents-monitor), the icon shows **chat status**. The second line shows independent jobs, active or queued agents, workflows and the last confirmed task report. An idle chat with running jobs matches both **Idle** and **Background**. **Work unknown** means a source has not reported; **Work stale** means the bridge missed three heartbeats. Neither indicates success or failure.
+
 Based on [hiroppy's tmux-agent-sidebar](https://github.com/hiroppy/tmux-agent-sidebar), with fixes by [KAI KUGLER](https://github.com/hiroppy/tmux-agent-sidebar/pull/141) and [Gabor Barany](https://github.com/hiroppy/tmux-agent-sidebar/pull/159).

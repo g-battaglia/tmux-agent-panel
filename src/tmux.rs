@@ -1,6 +1,8 @@
 mod commands;
 mod options;
 mod panes;
+mod pi_work;
+pub use pi_work::PiWork;
 mod query;
 mod types;
 
