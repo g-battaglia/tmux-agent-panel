@@ -61,6 +61,12 @@ impl StatusFilter {
         }
     }
 
+    /// Background and chat filters can both match the same pane.
+    pub(crate) fn matches_pane(self, pane: &crate::tmux::PaneInfo) -> bool {
+        self.matches(&pane.status)
+            || (self == Self::Background && pane.pi_work.as_ref().is_some_and(|work| work.active))
+    }
+
     pub fn matches(self, status: &crate::tmux::PaneStatus) -> bool {
         match self {
             StatusFilter::All => true,
@@ -108,14 +114,19 @@ impl AppState {
     /// Count agents per status across all repo groups.
     pub fn status_counts(&self) -> (usize, usize, usize, usize, usize, usize) {
         let (mut running, mut background, mut waiting, mut idle, mut error) = (0, 0, 0, 0, 0);
+        let mut all = 0;
         for group in &self.repo_groups {
             if !self.global.repo_filter.matches_group(&group.name) {
                 continue;
             }
             for (pane, _) in &group.panes {
+                all += 1;
+                if StatusFilter::Background.matches_pane(pane) {
+                    background += 1;
+                }
                 match pane.status {
                     crate::tmux::PaneStatus::Running => running += 1,
-                    crate::tmux::PaneStatus::Background => background += 1,
+                    crate::tmux::PaneStatus::Background => {}
                     crate::tmux::PaneStatus::Waiting => waiting += 1,
                     crate::tmux::PaneStatus::Idle => idle += 1,
                     crate::tmux::PaneStatus::Error => error += 1,
@@ -123,7 +134,6 @@ impl AppState {
                 }
             }
         }
-        let all = running + background + waiting + idle + error;
         (all, running, background, waiting, idle, error)
     }
 
@@ -277,7 +287,27 @@ mod tests {
             session_name: String::new(),
             sidebar_spawned: false,
             bg_shell_cmd: None,
+            pi_work: None,
         }
+    }
+
+    /// Idle and Background both include this pane; All must count it once.
+    #[test]
+    fn independent_background_filter() {
+        let mut pane = test_pane("%1", PaneStatus::Idle);
+        pane.pi_work = Some(crate::tmux::PiWork {
+            active: true,
+            label: "2 jobs".into(),
+        });
+        assert!(StatusFilter::Idle.matches_pane(&pane));
+        assert!(StatusFilter::Background.matches_pane(&pane));
+        let mut state = AppState::new("%99".into());
+        state.repo_groups = vec![RepoGroup {
+            name: "app".into(),
+            has_focus: true,
+            panes: vec![(pane, PaneGitInfo::default())],
+        }];
+        assert_eq!(state.status_counts(), (1, 0, 1, 0, 1, 0));
     }
 
     #[test]

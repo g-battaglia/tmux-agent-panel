@@ -64,7 +64,14 @@ pub(super) fn branch_ports_row(
     if git_info.branch.as_deref().is_none_or(str::is_empty) && ports.is_none_or(<[u16]>::is_empty) {
         return None;
     }
-    Some(detail_row(git_info, ports, sidebar_spawned, ctx, None))
+    Some(detail_row(
+        git_info,
+        ports,
+        sidebar_spawned,
+        ctx,
+        None,
+        false,
+    ))
 }
 
 /// Share one metadata row between the branch, activity preview and trailing controls.
@@ -75,6 +82,7 @@ pub(super) fn detail_row(
     sidebar_spawned: bool,
     ctx: &RowCtx,
     summary: Option<Span<'static>>,
+    prioritize_work: bool,
 ) -> Line<'static> {
     let branch = crate::ui::text::branch_label(git_info);
     let port_text = port_display_text(ports);
@@ -125,10 +133,17 @@ pub(super) fn detail_row(
     let room = ctx.inner_width.saturating_sub(right_width);
     let mut left = Vec::new();
     let mut used = 0;
-    if !branch.is_empty() && room > left_prefix.len() {
+    // Do not truncate concurrent job counts to make room for a long branch.
+    let show_branch = !prioritize_work
+        || summary
+            .as_ref()
+            .is_none_or(|s| display_width(&s.content) + 12 <= room);
+    if show_branch && !branch.is_empty() && room > left_prefix.len() {
         // Leave room for an actionable preview even on a long branch name.
         let available = room - left_prefix.len();
-        let budget = if summary.is_some() && available >= 12 {
+        let budget = if prioritize_work && let Some(s) = &summary {
+            available.saturating_sub(display_width(&s.content) + 3)
+        } else if summary.is_some() && available >= 12 {
             available / 2
         } else {
             available

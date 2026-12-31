@@ -74,11 +74,15 @@ fn list(as_json: bool) -> Result<String, String> {
                 let agent = pane.agent.as_str();
                 let status = pane.status.as_str();
                 if as_json {
-                    records.push(json!({
+                    let mut record = json!({
                         "pane_id": pane.pane_id, "agent": agent, "status": status,
                         "session": session.session_name, "window_id": window.window_id,
                         "path": pane.path,
-                    }));
+                    });
+                    if let Some(work) = pane.pi_work {
+                        record["pi_work"] = json!({"active": work.active, "summary": work.label});
+                    }
+                    records.push(record);
                 } else {
                     lines.push(format!(
                         "{}\t{agent}\t{status}\t{}\t{}\t{}",

@@ -30,6 +30,8 @@ pub struct PaneInfo {
     /// pane status is `Background` (or `Running` with a backgrounded shell
     /// still alive) so the row body can surface the actual command.
     pub bg_shell_cmd: Option<String>,
+    /// Independent, read-only work telemetry for discovered Pi processes.
+    pub pi_work: Option<super::PiWork>,
 }
 
 #[derive(Debug, Clone, Default)]

@@ -102,7 +102,7 @@ impl AppState {
                 continue;
             }
             for (pane, _) in &group.panes {
-                if self.global.status_filter.matches(&pane.status) {
+                if self.global.status_filter.matches_pane(pane) {
                     self.layout.pane_row_targets.push(RowTarget {
                         pane_id: pane.pane_id.clone(),
                     });
